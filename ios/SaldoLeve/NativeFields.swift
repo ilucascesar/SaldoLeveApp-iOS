@@ -183,6 +183,7 @@ struct NativeCheckEditor: View {
         Form {
             Section {
                 TextField("Nome da subtarefa", text: Binding(get: { fields.text("text") }, set: { fields["text"] = .string($0) }), axis: .vertical)
+                    .autocorrectionDisabled()
                 Toggle(money ? "Paga / recebida" : "Concluída", isOn: flag("done"))
             }
             Section("Prazo") {
@@ -374,6 +375,7 @@ struct NativeInlineCheckRow: View {
     }
     private func title(size: CGFloat, weight: Font.Weight, minHeight: CGFloat) -> some View {
         TextField("Nome da subtarefa", text: Binding(get: { fields.text("text") }, set: { fields["text"] = .string(String($0.prefix(300))) }))
+            .autocorrectionDisabled()
             .submitLabel(.next).onSubmit(submit)
             .font(.system(size: size * accessibleScale * p.textScale, weight: weight)).strikethrough(done, color: .secondary)
             .foregroundStyle(done ? Color.secondary : Color.primary).lineLimit(1...8)
