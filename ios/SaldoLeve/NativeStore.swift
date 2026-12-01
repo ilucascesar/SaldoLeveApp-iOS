@@ -45,6 +45,8 @@ final class NativeStore: ObservableObject {
     @Published var taskCategoryRequest: String?
     @Published var taskScopeRequest: String?
     @Published var highlightedCheckID: String?
+    @Published var undoNotice: NativeUndoNotice?
+    private var undoDismiss: Task<Void, Never>?
     private var previousUserID: String?
     var isPreview: Bool {
         #if DEBUG
@@ -509,6 +511,45 @@ final class NativeStore: ObservableObject {
                 _ = try await mutate("org_save_item", fields)
             }
         } catch { report(error) }
+    }
+    // A exclusão (tarefa ou subtarefa) é imediata, sem confirmação; este aviso
+    // dá uma janela para desfazer, com duração ajustável nas preferências.
+    func offerUndo(_ message: String, undo: @escaping () async -> Void) {
+        undoDismiss?.cancel()
+        let configured = snapshot.preferences.integer("undoSeconds")
+        let seconds = configured > 0 ? max(3, min(30, configured)) : 10
+        undoNotice = NativeUndoNotice(message: message, seconds: seconds, undo: undo)
+        undoDismiss = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.undoNotice = nil
+        }
+    }
+    func dismissUndo() { undoDismiss?.cancel(); undoDismiss = nil; undoNotice = nil }
+    func confirmUndo() {
+        guard let notice = undoNotice else { return }
+        undoDismiss?.cancel(); undoDismiss = nil; undoNotice = nil
+        Task { await notice.undo() }
+    }
+    func restoreTask(_ id: String) async {
+        guard let task = snapshot.items.first(where: { $0.id == id }) else { return }
+        await changeStatus(task, to: "restore")
+    }
+    func restoreTasks(_ ids: [String]) async {
+        for id in ids { await restoreTask(id) }
+    }
+    // A subtarefa pode já ter sido salva na lixeira do servidor (autossalvamento
+    // enquanto a janela de desfazer estava aberta); procura lá primeiro. Se não
+    // achar, o chamador reinsere a subtarefa só localmente.
+    @discardableResult
+    func restoreCheck(itemID: String) async -> Bool {
+        guard !itemID.isEmpty else { return false }
+        do {
+            let data = try await api.get(JSONObject.self, action: "org_trash", query: ["offset": "0"])
+            guard let entry = data.objects("entries").first(where: { $0.text("type") == "check" && $0.text("itemId") == itemID }) else { return false }
+            _ = try await mutate("org_restore_check", ["id": .string(entry.text("id")), "itemId": .string(entry.text("itemId")), "revision": entry["revision"] ?? .number(0)])
+            return true
+        } catch { report(error); return false }
     }
     func postpone(_ task: NativeTask) async {
         var fields = task.fields

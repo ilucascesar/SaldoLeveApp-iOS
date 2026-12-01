@@ -35,7 +35,6 @@ struct NativeTaskEditor: View {
     @State private var checklistShare: String?
     @State private var checklistScroll = NativeChecklistScroll()
     @State private var failure: String?
-    @State private var removingCheck: String?
     @State private var pauseMenu = false
     @State private var remindersOptions = false
     @State private var repetitionOptions = false
@@ -52,7 +51,6 @@ struct NativeTaskEditor: View {
     @State private var showComments = false
     @State private var reordering = false
     @State private var detailsSheet = false
-    @State private var trashConfirm = false
     @State private var newCheck = ""
     @FocusState private var newCheckFocused: Bool
     @State private var newCheckID = UUID().uuidString
@@ -127,7 +125,7 @@ struct NativeTaskEditor: View {
                                 Button { Task { if await commit(closing: false) { await store.duplicate(task) } } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
                                 ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar tarefa", systemImage: "square.and.arrow.up") }
                                 Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(saving)
-                                Button(role: .destructive) { trashConfirm = true } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
+                                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
                             }
                         }.disabled(!editable || loading || closing)
                     } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 40) }
@@ -172,8 +170,6 @@ struct NativeTaskEditor: View {
                 Button("Fechar sem salvar", role: .destructive) { saved = true; dismiss() }
             } message: { Text(failure ?? "") }
             .confirmationDialog("Há alterações não confirmadas no servidor. Descartar e fechar?", isPresented: $discardConfirm, titleVisibility: .visible) { Button("Descartar e fechar", role: .destructive) { saved = true; dismiss() } }
-            .confirmationDialog("Mover tarefa para a lixeira?", isPresented: $trashConfirm, titleVisibility: .visible) { Button("Mover para a lixeira", role: .destructive) { task.fields["status"] = .string("trashed"); save() } }
-            .confirmationDialog("Remover subtarefa ao salvar?", isPresented: Binding(get: { removingCheck != nil }, set: { if !$0 { removingCheck = nil } }), titleVisibility: .visible) { Button("Remover subtarefa", role: .destructive) { task.fields["checklist"] = .array(task.checks.filter { $0.id != removingCheck }.map { .object($0.fields) }); removingCheck = nil } }
             .confirmationDialog(task.paused ? "Retomar a cobrança?" : "Por quantos meses deseja pausar?", isPresented: $pauseMenu, titleVisibility: .visible) { if task.paused { Button("Retomar agora") { pause(months: 0, resume: true) } } else { ForEach([1, 2, 3, 6, 12], id: \.self) { months in Button("Pausar \(months) mês(es)") { pause(months: months, resume: false) } } } }
         }
     }
@@ -410,7 +406,7 @@ struct NativeTaskEditor: View {
                 }, viewReceipts: receipts.isEmpty ? nil : {
                 if receipts.count == 1, let file = receipts.first { previewReceipt(file) }
                 else { receiptTarget = NativeReceiptTarget(task: task, checkID: id, viewOnly: true) }
-            }, receiptShortcut: canAttach, attach: { openReceipts(id) }, remove: { removingCheck = id })
+            }, receiptShortcut: canAttach, attach: { openReceipts(id) }, remove: { removeCheck(id) })
             if presentation.style != "compact" && (!receipts.isEmpty || presentation.style == "ledger" && canAttach) {
                 HStack(spacing: 12) {
                     if let file = receipts.last {
@@ -448,6 +444,29 @@ struct NativeTaskEditor: View {
         let value = newCheck.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty else { return }
         guard task.checks.count < 100 else { failure = "Limite de 100 subtarefas por tarefa."; return }
         var checks = task.checks.map { JSONValue.object($0.fields) }; checks.append(.object(["id": .string(newCheckID), "text": .string(String(value.prefix(300))), "done": .bool(false), "repeatMonthly": .bool(true)])); task.fields["checklist"] = .array(checks); newCheck = ""; newCheckID = UUID().uuidString
+    }
+    // Exclusão sem confirmação (tarefa e subtarefa), com Desfazer por alguns segundos.
+    private func trashTask() {
+        let id = task.id
+        task.fields["status"] = .string("trashed")
+        Task {
+            guard await commit(closing: false, background: true) else { return }
+            store.offerUndo("Tarefa movida para a lixeira.") { await store.restoreTask(id) }
+            dismiss()
+        }
+    }
+    private func removeCheck(_ id: String) {
+        guard let index = task.checks.firstIndex(where: { $0.id == id }) else { return }
+        let removed = task.checks[index].fields
+        let itemID = task.id
+        task.fields["checklist"] = .array(task.checks.filter { $0.id != id }.map { .object($0.fields) })
+        store.offerUndo("Subtarefa movida para a lixeira.") {
+            if await store.restoreCheck(itemID: itemID) { await reload(); return }
+            guard task.id == itemID, !task.checks.contains(where: { $0.id == id }) else { return }
+            var checks = task.checks.map { $0.fields }
+            checks.insert(removed, at: min(index, checks.count))
+            task.fields["checklist"] = .array(checks.map { .object($0) })
+        }
     }
     private func registerCheck() {
         guard editable else { return }

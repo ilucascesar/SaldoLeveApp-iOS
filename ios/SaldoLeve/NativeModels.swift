@@ -1,5 +1,13 @@
 import Foundation
 
+struct NativeUndoNotice: Identifiable {
+    let id = UUID()
+    let message: String
+    let seconds: Int
+    let startedAt = Date()
+    let undo: () async -> Void
+}
+
 enum NativeRepeatLabel {
     static func title(_ repeatValue: JSONObject) -> String {
         let frequency = repeatValue.text("frequency"), interval = max(1,repeatValue.integer("interval"))

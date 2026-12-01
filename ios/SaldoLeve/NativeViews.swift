@@ -32,6 +32,7 @@ struct NativeRootView: View {
             }
         }
         .tint(nativeBlue).preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil).environment(\.locale, Locale(identifier: "pt_BR")).privacySensitive()
+        .animation(.easeInOut(duration: 0.2), value: store.undoNotice?.id)
         .sheet(isPresented: $whatsNew) { NavigationStack { NativeWhatsNewView(store: store) } }
         .task(id: releaseCheckKey) { await checkRelease() }
         .overlay {
@@ -41,6 +42,9 @@ struct NativeRootView: View {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
                     .overlay { Label("SaldoLeve", systemImage: "checkmark.circle.fill").font(.title.bold()).foregroundStyle(nativeBlue) }
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let notice = store.undoNotice { NativeUndoBanner(store: store, notice: notice) }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.user != nil && (!store.networkAvailable || store.connectionProblem) && (store.offline || store.needsSync || !store.networkAvailable) {
@@ -150,6 +154,31 @@ struct NativeRootView: View {
             pendingURL = nil; store.openedTask = task
         } else if !store.needsSync && !store.refreshing {
             pendingURL = nil; store.message = "Esta tarefa não está disponível na sua conta."
+        }
+    }
+}
+
+struct NativeUndoBanner: View {
+    @ObservedObject var store: NativeStore
+    let notice: NativeUndoNotice
+    var body: some View {
+        TimelineView(.periodic(from: notice.startedAt, by: 1)) { context in
+            let remaining = max(0, notice.seconds - Int(context.date.timeIntervalSince(notice.startedAt)))
+            HStack(spacing: 10) {
+                Text(notice.message).font(.system(size: 13)).lineLimit(2)
+                Spacer(minLength: 8)
+                Button { store.confirmUndo() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.uturn.backward"); Text("Desfazer")
+                        Text("\(remaining)").font(.system(size: 11, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 1).background(Color.white.opacity(0.22), in: Capsule())
+                    }.font(.system(size: 13, weight: .bold))
+                }.buttonStyle(.plain)
+                Button { store.dismissUndo() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.65)).accessibilityLabel("Ignorar")
+            }.foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
+                .background(Color(red: 0.063, green: 0.125, blue: 0.231), in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 14).padding(.bottom, 6)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

@@ -172,7 +172,7 @@ struct NativeTaskList: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     // The trash is recoverable, so the swipe moves the task at once.
                                     if task.status == "trashed" { Button { Task { await store.changeStatus(task, to: "restore") } } label: { Label("Restaurar", systemImage: "arrow.uturn.backward") }.disabled(!store.canEdit(task)) }
-                                    else { Button(role: .destructive) { Task { await store.changeStatus(task, to: "trashed") } } label: { Label("Lixeira", systemImage: "trash") }.disabled(!store.canEdit(task)) }
+                                    else { Button(role: .destructive) { trashTask(task) } label: { Label("Lixeira", systemImage: "trash") }.disabled(!store.canEdit(task)) }
                                     Button { privacyTask = task } label: { Label("Proteger", systemImage: "lock.shield") }.tint(.indigo).disabled(!store.canWrite)
                                 }
                                 .contextMenu { rowMenu(task) }
@@ -230,7 +230,7 @@ struct NativeTaskList: View {
         Button { store.openedTask = task } label: { Label("Abrir tarefa", systemImage: "square.and.pencil") }
         if store.canEdit(task) {
             if task.status == "trashed" { Button("Restaurar") { Task { await store.changeStatus(task, to: "restore") } } }
-            else { Button(task.isDone ? "Reabrir" : task.completionLabel) { Task { await store.complete(task) } }; Button(task.fields.flag("pinned") ? "Desafixar" : "Fixar no início") { patch(task, key: "pinned", value: .bool(!task.fields.flag("pinned"))) }; Button("Alterar data") { store.openedTask = task }; Button("Adiar 1 dia") { Task { await store.postpone(task) } }; Button(task.status == "archived" ? "Desarquivar" : "Arquivar") { Task { await store.changeStatus(task, to: task.status == "archived" ? "todo" : "archived") } }; Button("Mover para a lixeira", role: .destructive) { Task { await store.changeStatus(task, to: "trashed") } } }
+            else { Button(task.isDone ? "Reabrir" : task.completionLabel) { Task { await store.complete(task) } }; Button(task.fields.flag("pinned") ? "Desafixar" : "Fixar no início") { patch(task, key: "pinned", value: .bool(!task.fields.flag("pinned"))) }; Button("Alterar data") { store.openedTask = task }; Button("Adiar 1 dia") { Task { await store.postpone(task) } }; Button(task.status == "archived" ? "Desarquivar" : "Arquivar") { Task { await store.changeStatus(task, to: task.status == "archived" ? "todo" : "archived") } }; Button("Mover para a lixeira", role: .destructive) { trashTask(task) } }
         }
         Button { privacyTask = task } label: { Label("Proteção da tarefa", systemImage: "lock.shield") }.disabled(!store.canWrite)
         Button("Selecionar") { selecting = true; toggleSelection(task.id) }.disabled(store.taskLocked(task.id))
@@ -268,10 +268,25 @@ struct NativeTaskList: View {
         Task { do { _ = try await store.save(draft); quick = ""; pendingQuick = nil; quickFocused = true } catch { pendingQuick = nil; store.report(error) }; adding = false }
     }
     private func toggleSelection(_ id: String) { if selected.contains(id) { selected.remove(id) } else if selected.count < 100 { selected.insert(id) } }
+    private func trashTask(_ task: NativeTask) {
+        Task {
+            await store.changeStatus(task, to: "trashed")
+            store.offerUndo(task.title.isEmpty ? "Tarefa movida para a lixeira." : "“\(task.title)” movida para a lixeira.") { await store.restoreTask(task.id) }
+        }
+    }
     private func bulk(_ operation: String) {
         let values = store.snapshot.items.filter { selected.contains($0.id) && store.canEdit($0) }
         guard values.count == selected.count else { store.message = "A seleção inclui itens sem permissão de edição."; return }
-        Task { do { _ = try await store.mutate("org_bulk", ["operation": .string(operation), "items": .array(values.map { .object(["id": .string($0.id), "revision": .number(Double($0.revision))]) })]); selected.removeAll(); selecting = false } catch { store.report(error) } }
+        let ids = values.map { $0.id }
+        Task {
+            do {
+                _ = try await store.mutate("org_bulk", ["operation": .string(operation), "items": .array(values.map { .object(["id": .string($0.id), "revision": .number(Double($0.revision))]) })])
+                selected.removeAll(); selecting = false
+                if operation == "trash" {
+                    store.offerUndo(ids.count == 1 ? "1 item movido para a lixeira." : "\(ids.count) itens movidos para a lixeira.") { await store.restoreTasks(ids) }
+                }
+            } catch { store.report(error) }
+        }
     }
     private func patch(_ task: NativeTask, key: String, value: JSONValue) { var next = task; next.fields[key] = value; Task { do { _ = try await store.save(next) } catch { store.report(error) } } }
     private func move(_ group: NativeTaskGroup, indices: IndexSet, destination: Int) { var ordered = group.items; ordered.move(fromOffsets: indices, toOffset: destination); Task { do { try await store.reorder(ordered) } catch { store.report(error) } } }
