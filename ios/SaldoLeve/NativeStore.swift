@@ -240,7 +240,6 @@ final class NativeStore: ObservableObject {
     }
 
     init() {
-        NativeDate.valuesHidden = valuesHidden
         let configURL = Bundle.main.url(forResource: "config", withExtension: "json")!
         let config = (try? Data(contentsOf: configURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
         let address = SiteAddress(config?["serverURL"] ?? "") ?? SiteAddress("https://tools.ilucas.com.br/SaldoLeveApp/sistema.php")!
@@ -274,6 +273,7 @@ final class NativeStore: ObservableObject {
             }
             if let task = taskByID(id) { highlightedCheckID = checkID; openedTask = task }
         }
+        NativeDate.valuesHidden = valuesHidden
     }
     // One store for the app and for Siri, so both share the session and the
     // data confirmed by the server.
