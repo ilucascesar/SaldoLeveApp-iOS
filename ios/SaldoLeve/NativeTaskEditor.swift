@@ -300,10 +300,9 @@ struct NativeTaskEditor: View {
         .onChange(of: store.networkAvailable) { available in if !available { connectionLost() } }
         .onChange(of: store.syncedAt) { _ in
             guard !saving, !loading, !reloading, !task.id.isEmpty else { return }
+            guard task == baseline, newCheck.isEmpty else { return }
             if let remote = store.snapshot.items.first(where: { $0.id == task.id }), !serverReady || remote != baseline {
-                let pending = task != baseline || !newCheck.isEmpty
                 adoptServer(remote, status: "Atualizado com os dados do servidor")
-                if pending { syncNotice = "O item foi atualizado no servidor. As alterações locais ainda não confirmadas foram descartadas." }
             }
         }
         .onChange(of: scenePhase) { phase in
@@ -647,9 +646,10 @@ struct NativeTaskEditor: View {
     }
     private func retrySync() async {
         guard !saving, !reloading else { return }
-        autosave?.cancel(); serverReady = false
         if !store.isPreview { await store.refresh() }
         guard store.canWrite else { connectionLost(); return }
+        guard task == baseline, newCheck.isEmpty else { return }
+        autosave?.cancel(); serverReady = false
         if task.id.isEmpty { task = baseline; newCheck = ""; serverReady = true; syncNotice = nil }
         else { await reload() }
     }
@@ -670,15 +670,13 @@ struct NativeTaskEditor: View {
         }
     }
     private func reload() async {
-        guard !task.id.isEmpty, store.networkAvailable, !store.offline, store.editorSyncEnabled, !reloading else { return }
-        let pending = task != baseline || !newCheck.isEmpty
+        guard !task.id.isEmpty, store.networkAvailable, !store.offline, store.editorSyncEnabled, !reloading, task == baseline, newCheck.isEmpty else { return }
         reloading = true; autosave?.cancel(); serverReady = false
         defer { reloading = false }
         do {
             let details = try await store.taskDetails(task.id)
             guard let item = details["item"], case .object(let fields) = item else { throw NativeFailure("Resposta de tarefa incompleta.") }
             adoptServer(NativeTask(fields))
-            if pending { syncNotice = "Versão do servidor carregada. As alterações não confirmadas foram descartadas." }
             attachments = details.objects("attachments").map(NativeRecord.init)
             comments = details.objects("comments").map(NativeRecord.init)
         } catch {
