@@ -67,6 +67,7 @@ struct NativeFinanceScreen: View {
         }
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             Menu {
+                Button(store.valuesHidden ? "Mostrar valores" : "Ocultar valores") { store.toggleValuesHidden() }
                 Button("Configurações") { route = .init(kind: "settings") }
                 Button("Próximas faturas") { route = .init(kind: "future") }
                 Button("Meses fechados") { route = .init(kind: "closures") }

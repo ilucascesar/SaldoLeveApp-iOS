@@ -38,6 +38,7 @@ struct NativeTaskList: View {
     @State private var savingFilter = false
     @State private var filterName = ""
     @State private var privacyTask: NativeTask?
+    @State private var duplicatePrompt: NativeTask?
     @State private var tools = false
     @State private var initialized = false
     @FocusState private var quickFocused: Bool
@@ -91,6 +92,12 @@ struct NativeTaskList: View {
             .sheet(isPresented: $history) { NativeGlobalHistoryView(store: store, categoryID: category) }
             .sheet(isPresented: $tools) { NativeCollectionTools(store: store, categoryID: category, items: query(includeDone: true).filter { !store.taskLocked($0.id) }) }
             .confirmationDialog("Mover as selecionadas para a lixeira?", isPresented: $bulkTrash, titleVisibility: .visible) { Button("Mover para a lixeira", role: .destructive) { bulk("trash") } }
+            .confirmationDialog("Incluir as subtarefas na cópia?", isPresented: Binding(get: { duplicatePrompt != nil }, set: { if !$0 { duplicatePrompt = nil } }), titleVisibility: .visible) {
+                if let task = duplicatePrompt {
+                    Button("Com subtarefas") { Task { await store.duplicate(task, withChecks: true) } }
+                    Button("Sem subtarefas") { Task { await store.duplicate(task, withChecks: false) } }
+                }
+            }
             .alert("Salvar filtro", isPresented: $savingFilter) { TextField("Nome do filtro", text: $filterName); Button("Cancelar", role: .cancel) {}; Button("Salvar") { saveFilter() } } message: { Text("Guarda categoria, busca, etiqueta e filtro, também no site.") }
             .onAppear {
                 if !initialized { scope = .all; sort = NativeTaskSort(rawValue: store.layout.taskDefaultSort) ?? .due; dateFilter = store.layout.taskDateFilter; page = store.layout.taskDefaultView == "calendar" ? .calendar : store.layout.taskDefaultView == "habits" ? .habits : .list; initialized = true }
@@ -133,6 +140,7 @@ struct NativeTaskList: View {
                 Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }
                 Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
                 if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") } }
+                Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
                 Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
                 Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
                 if store.platform.enabled("search") { Button { store.openedFinance = .init(kind: "search") } label: { Label(store.platform.label("search"), systemImage: "magnifyingglass") } }
@@ -204,8 +212,9 @@ struct NativeTaskList: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(TaskScope.fixedDrawerScopes) { value in scopeDrawerLine(value) }
                     DisclosureGroup("Mais filtros") { ForEach(TaskScope.additionalDrawerScopes) { value in scopeDrawerLine(value) } }.font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
+                    if !pendingInvites.isEmpty { Text("Convites pendentes").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 12).padding(.top, 9); ForEach(pendingInvites) { pendingInviteLine($0) } }
                     HStack { Text("Categorias").font(.system(size: 13, weight: .semibold)); Spacer(); Button { editingCategory = nil; closeDrawer(); categoryEditor = true } label: { Image(systemName: "plus").frame(width: 36, height: 36) }.accessibilityLabel("Criar categoria") }.foregroundStyle(.secondary).padding(.leading, 12).padding(.top, 9)
-                    ForEach(folders, id: \.self) { folder in if !folder.isEmpty { Label(folder, systemImage: "folder").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 14).padding(.top, 10) }; ForEach(store.snapshot.lists.filter { !$0.archived && $0.fields.text("folder") == folder }) { categoryLine($0) } }
+                    ForEach(folders, id: \.self) { folder in if !folder.isEmpty { Label(folder, systemImage: "folder").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 14).padding(.top, 10) }; ForEach(store.snapshot.lists.filter { !$0.archived && !$0.pendingInvite && $0.fields.text("folder") == folder }) { categoryLine($0) } }
                     DisclosureGroup("Categorias arquivadas") { ForEach(store.snapshot.lists.filter(\.archived)) { categoryLine($0) } }.font(.system(size: 12)).foregroundStyle(.secondary).padding(12)
                     if !allTags.isEmpty { Text("Etiquetas").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).padding(12); ForEach(allTags, id: \.self) { value in drawerLine(value, icon: "number", count: 0, active: tag == value, color: nativeBlue) { tag = tag == value ? "" : value; page = .list; closeDrawer() } } }
                     if !store.snapshot.preferences.objects("filters").isEmpty { Text("Filtros salvos").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).padding(12); ForEach(Array(store.snapshot.preferences.objects("filters").enumerated()), id: \.offset) { index, filter in drawerLine(filter.text("name"), icon: "bookmark", count: 0, active: false, color: nativeBlue) { category = filter.text("listId") == "0" ? "" : filter.text("listId"); scope = TaskScope(key: filter.text("smart")); tag = filter.text("tag"); search = filter.text("search"); searching = !search.isEmpty; page = .list; closeDrawer() }.contextMenu { Button("Excluir filtro", role: .destructive) { deleteFilter(index) } } } }
@@ -215,7 +224,17 @@ struct NativeTaskList: View {
             VStack(spacing: 0) { drawerLine("Menu do aplicativo", icon: "square.grid.2x2", count: 0, active: false, color: nativeBlue) { closeDrawer(); store.menuOpen = true }; drawerLine("Configurações", icon: "gearshape", count: 0, active: false, color: .secondary) { closeDrawer(); profile = true } }.padding(.horizontal, 10).padding(.vertical, 6)
         }
     }
-    private var folders: [String] { Array(Set(store.snapshot.lists.filter { !$0.archived }.map { $0.fields.text("folder") })).sorted() }
+    private var folders: [String] { Array(Set(store.snapshot.lists.filter { !$0.archived && !$0.pendingInvite }.map { $0.fields.text("folder") })).sorted() }
+    private var pendingInvites: [NativeCategory] { store.snapshot.lists.filter(\.pendingInvite) }
+    private func pendingInviteLine(_ category: NativeCategory) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color(nativeHex: category.fields.text("color"))).frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 1) { Text(category.name).font(.system(size: 14, weight: .medium)).lineLimit(1); Text("Convite para compartilhar").font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            Button("Recusar") { Task { await store.respondInvite(category.id, accept: false) } }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
+            Button("Aceitar") { Task { await store.respondInvite(category.id, accept: true) } }.font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(nativeBlue)
+        }.padding(.horizontal, 12).padding(.vertical, 6)
+    }
     private var allTags: [String] { store.taskIndex.tags }
     private func scopeDrawerLine(_ value: TaskScope) -> some View {
         drawerLine(value.rawValue, icon: value.icon, count: store.taskIndex.scopes[value.key] ?? 0, active: category.isEmpty && tag.isEmpty && scope == value, color: value == .overdue ? .red : nativeBlue) { choose(value); closeDrawer() }.accessibilityIdentifier("task-scope-" + value.key)
@@ -234,7 +253,7 @@ struct NativeTaskList: View {
         }
         Button { privacyTask = task } label: { Label("Proteção da tarefa", systemImage: "lock.shield") }.disabled(!store.canWrite)
         Button("Selecionar") { selecting = true; toggleSelection(task.id) }.disabled(store.taskLocked(task.id))
-        if store.canEdit(task) { Button("Duplicar tarefa") { Task { await store.duplicate(task) } } }
+        if store.canEdit(task) { Button("Duplicar tarefa") { if task.checks.isEmpty { Task { await store.duplicate(task, withChecks: true) } } else { duplicatePrompt = task } } }
         ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar", systemImage: "square.and.arrow.up") }
     }
     private var bulkBar: some View {

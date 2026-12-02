@@ -12,6 +12,7 @@ import UserNotifications
     // The action waits here until the app is loaded and unlocked.
     @Published var pending: String?
     static let newTask = "br.com.ilucascesar.saldoleve.new-task"
+    static let newExpense = "br.com.ilucascesar.saldoleve.new-expense"
     static let pauseTwoHours = "br.com.ilucascesar.saldoleve.pause-2h"
     static let pauseTomorrow = "br.com.ilucascesar.saldoleve.pause-tomorrow"
     static let resume = "br.com.ilucascesar.saldoleve.resume"

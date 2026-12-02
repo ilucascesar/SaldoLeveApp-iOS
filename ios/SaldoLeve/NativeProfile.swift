@@ -52,7 +52,8 @@ struct NativeCategoryEditor: View {
                 }
                 Section("Compartilhar categoria") {
                     ForEach(store.snapshot.users.filter { $0.text("id") != store.user?.id }.map(NativeRecord.init)) { user in
-                        Toggle(user.fields.text("name"), isOn: Binding(get: { fields.objects("members").contains { $0.text("id") == user.id } }, set: { enabled in
+                        let pending = fields.objects("members").first { $0.text("id") == user.id }?.flag("pending") ?? false
+                        Toggle(user.fields.text("name") + (pending ? " · convite pendente" : ""), isOn: Binding(get: { fields.objects("members").contains { $0.text("id") == user.id } }, set: { enabled in
                             var members = fields.objects("members").filter { $0.text("id") != user.id }
                             if enabled { members.append(["id": .string(user.id), "role": .string("editor")]) }; fields["members"] = .array(members.map(JSONValue.object))
                         }))

@@ -1,19 +1,19 @@
 import Foundation
 
 enum NativeTaskCopy {
-    static func make(_ source: NativeTask) -> NativeTask {
+    static func make(_ source: NativeTask, withChecks: Bool = true) -> NativeTask {
         var result = source
         for key in ["id", "revision", "createdAt", "updatedAt", "completedAt", "cycleAnchorDays", "lastCompletedAt", "lastCompletedDueAt"] { result.fields.removeValue(forKey: key) }
         result.fields["id"] = .string(""); result.fields["revision"] = .number(0)
         result.fields["captureKey"] = .string(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
         result.fields["title"] = .string(String((source.title + " (cópia)").prefix(200)))
         result.fields["status"] = .string("todo"); result.fields["cycleNumber"] = .number(0); result.fields["pausedUntil"] = .null
-        result.fields["checklist"] = .array(source.checks.map { check in
+        result.fields["checklist"] = .array(withChecks ? source.checks.map { check in
             var fields = check.fields
             for key in ["completedCount", "lastCompletedAt", "lastCompletedDueAt"] { fields.removeValue(forKey: key) }
             fields["id"] = .string(UUID().uuidString); fields["done"] = .bool(false); fields["paidAmountCents"] = .null; fields["pausedUntil"] = .null
             return .object(fields)
-        })
+        } : [])
         return result
     }
 }

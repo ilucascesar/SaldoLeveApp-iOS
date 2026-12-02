@@ -77,7 +77,7 @@ with zipfile.ZipFile(target) as archive:
         if VERSION < (2, 7, 2):
             assert not main.get('NSLocationAlwaysAndWhenInUseUsageDescription'), 'Only "While Using" location is requested'
         shortcuts = [item.get('UIApplicationShortcutItemType') for item in main.get('UIApplicationShortcutItems', [])]
-        assert len(shortcuts) == 3 and all(shortcuts), 'Home Screen quick actions missing'
+        assert len(shortcuts) == 4 and all(shortcuts), 'Home Screen quick actions missing'
         assert any(name.startswith(app + 'Metadata.appintents/') for name in archive.namelist()), 'Siri App Intents metadata missing'
     if VERSION >= (2, 7, 1):
         assert main.get('NSRemindersFullAccessUsageDescription') and main.get('NSRemindersUsageDescription'), 'Reminders purpose is required'

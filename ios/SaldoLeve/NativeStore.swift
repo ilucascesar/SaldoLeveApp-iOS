@@ -8,6 +8,9 @@ import WidgetKit
 final class NativeStore: ObservableObject {
     @Published var user: NativeIdentity?
     @Published var snapshot = NativeSnapshot()
+    @Published var valuesHidden = UserDefaults.standard.bool(forKey: "nativeValuesHidden") {
+        didSet { UserDefaults.standard.set(valuesHidden, forKey: "nativeValuesHidden"); NativeDate.valuesHidden = valuesHidden }
+    }
     private var confirmedSnapshot = NativeSnapshot()
     private var unlockedTasks: [String: String] = [:]
     private var taskAccessGeneration = UUID()
@@ -237,6 +240,7 @@ final class NativeStore: ObservableObject {
     }
 
     init() {
+        NativeDate.valuesHidden = valuesHidden
         let configURL = Bundle.main.url(forResource: "config", withExtension: "json")!
         let config = (try? Data(contentsOf: configURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
         let address = SiteAddress(config?["serverURL"] ?? "") ?? SiteAddress("https://tools.ilucas.com.br/SaldoLeveApp/sistema.php")!
@@ -340,9 +344,16 @@ final class NativeStore: ObservableObject {
         do { let session = try await api.login(user: identity.login, password: new, changingPassword: false); apply(session); await refresh() }
         catch { api.clearSession(forgetDevice: true); user = nil; message = "Senha alterada. Entre novamente com a nova senha." }
     }
-    func duplicate(_ source: NativeTask) async {
+    func toggleValuesHidden() { valuesHidden.toggle() }
+    func respondInvite(_ listId: String, accept: Bool) async {
+        do {
+            _ = try await mutate(accept ? "org_accept_invite" : "org_decline_invite", ["listId": .string(listId)])
+            await refresh()
+        } catch { report(error) }
+    }
+    func duplicate(_ source: NativeTask, withChecks: Bool = true) async {
         guard canEdit(source) else { return }
-        do { openedTask = try await save(NativeTaskCopy.make(source)) }
+        do { openedTask = try await save(NativeTaskCopy.make(source, withChecks: withChecks)) }
         catch { if (error as? NativeFailure)?.status != 499 { report(error) } }
     }
     func refresh() async {

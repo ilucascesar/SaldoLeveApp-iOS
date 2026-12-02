@@ -8,10 +8,20 @@ struct NativeUndoNotice: Identifiable {
     let undo: () async -> Void
 }
 
+enum NativeWeekdayNames {
+    static let short = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"]
+    static let full = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"]
+}
 enum NativeRepeatLabel {
     static func title(_ repeatValue: JSONObject) -> String {
         let frequency = repeatValue.text("frequency"), interval = max(1,repeatValue.integer("interval"))
         guard !frequency.isEmpty, frequency != "none" else { return "Repetir" }
+        if frequency == "monthly", let weekday = repeatValue["weekday"]?.number {
+            let ordinals = [1: "1ª", 2: "2ª", 3: "3ª", 4: "4ª", -1: "última"]
+            let ordinal = repeatValue.integer("ordinal") == 0 ? 1 : repeatValue.integer("ordinal")
+            let base = "Toda \(ordinals[ordinal] ?? "1ª") \(NativeWeekdayNames.short[Int(weekday)])"
+            return interval == 1 ? base : base + " (a cada \(interval) meses)"
+        }
         let units = ["daily":("dia","dias"),"weekly":("semana","semanas"),"monthly":("mês","meses"),"yearly":("ano","anos")]
         guard let unit = units[frequency] else { return "Repetir" }
         return interval == 1 ? "A cada " + unit.0 : "A cada \(interval) " + unit.1
@@ -92,7 +102,10 @@ enum NativeDate {
         Thread.current.threadDictionary[key] = f; return f
     }
     static func quarter(_ date: Date) -> Date { Date(timeIntervalSince1970: ceil(date.timeIntervalSince1970 / 900) * 900) }
+    // Modo privacidade (2.13.0): liga/desliga a qualquer momento, oculta todo valor exibido.
+    static var valuesHidden = false
     static func money(_ cents: Double?) -> String {
+        if valuesHidden { return "R$ •••" }
         guard let cents else { return "Valor a definir" }
         return (cents / 100).formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR")))
     }
@@ -196,6 +209,7 @@ struct NativeCategory: Codable, Identifiable, Equatable {
     var name: String { fields.text("name") }
     var canEdit: Bool { fields.flag("canEdit") && !fields.flag("archived") }
     var archived: Bool { fields.flag("archived") }
+    var pendingInvite: Bool { fields.flag("pendingInvite") }
 }
 struct NativeSnapshot: Codable {
     var configured: Bool = false

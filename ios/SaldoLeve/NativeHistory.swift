@@ -142,6 +142,54 @@ struct NativeGlobalHistoryView: View {
         } catch { if !Task.isCancelled && key == requestKey { failure = error.localizedDescription; loading = false } }
     }
 }
+// Histórico de edições de uma tarefa (o que mudou e quando), a partir de snapshot.activity.
+enum NativeEditHistoryFormat {
+    static func value(_ field: String, _ raw: JSONValue?) -> String {
+        guard let raw, raw != .null else { return "—" }
+        switch field {
+        case "Data":
+            if case .string(let s) = raw, let date = NativeDate.parse(s) { return date.formatted(date: .abbreviated, time: .omitted) }
+            return "—"
+        case "Valor":
+            if case .number(let n) = raw { return NativeDate.money(n) }
+            return "—"
+        default:
+            if case .string(let s) = raw, !s.isEmpty { return s }
+            return "—"
+        }
+    }
+}
+struct NativeEditHistoryView: View {
+    @ObservedObject var store: NativeStore
+    let itemId: String
+    @Environment(\.dismiss) private var dismiss
+    private var events: [JSONObject] {
+        store.snapshot.activity
+            .filter { $0.text("itemId") == itemId && ["updated", "created"].contains($0.text("action")) }
+            .sorted { (NativeDate.parse($0.text("at")) ?? .distantPast) > (NativeDate.parse($1.text("at")) ?? .distantPast) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if events.isEmpty { Text("Sem edições registradas ainda.").foregroundStyle(.secondary) }
+                ForEach(events.indices, id: \.self) { index in
+                    let event = events[index]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.text("action") == "created" ? "Tarefa criada" : "Editada").font(.subheadline.weight(.semibold))
+                        Text(event.text("actor") + " · " + (NativeDate.parse(event.text("at")).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(event.objects("changes").indices, id: \.self) { changeIndex in
+                            let change = event.objects("changes")[changeIndex]
+                            Text("\(change.text("field")): \(NativeEditHistoryFormat.value(change.text("field"), change["from"])) → \(NativeEditHistoryFormat.value(change.text("field"), change["to"]))")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 4)
+                }
+            }.navigationTitle("Histórico de edições").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Fechar") { dismiss() } }
+        }
+    }
+}
 struct NativePaymentEditor: View {
     @ObservedObject var store: NativeStore
     let record: NativeRecord

@@ -49,6 +49,8 @@ struct NativeTaskEditor: View {
         return (reminder.trigger == "leave" ? "Ao sair de " : "Ao chegar em ") + name
     }
     @State private var showComments = false
+    @State private var duplicatePrompt = false
+    @State private var editHistory = false
     @State private var reordering = false
     @State private var detailsSheet = false
     @State private var newCheck = ""
@@ -122,7 +124,8 @@ struct NativeTaskEditor: View {
                             }
                             if !task.id.isEmpty {
                                 Button { showComments.toggle() } label: { Label("Comentários", systemImage: "text.bubble") }
-                                Button { Task { if await commit(closing: false) { await store.duplicate(task) } } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
+                                Button { editHistory = true } label: { Label("Histórico de edições", systemImage: "clock.arrow.circlepath") }
+                                Button { if task.checks.isEmpty { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: true) } } } else { duplicatePrompt = true } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
                                 ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar tarefa", systemImage: "square.and.arrow.up") }
                                 Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(saving)
                                 Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
@@ -171,6 +174,11 @@ struct NativeTaskEditor: View {
             } message: { Text(failure ?? "") }
             .confirmationDialog("Há alterações não confirmadas no servidor. Descartar e fechar?", isPresented: $discardConfirm, titleVisibility: .visible) { Button("Descartar e fechar", role: .destructive) { saved = true; dismiss() } }
             .confirmationDialog(task.paused ? "Retomar a cobrança?" : "Por quantos meses deseja pausar?", isPresented: $pauseMenu, titleVisibility: .visible) { if task.paused { Button("Retomar agora") { pause(months: 0, resume: true) } } else { ForEach([1, 2, 3, 6, 12], id: \.self) { months in Button("Pausar \(months) mês(es)") { pause(months: months, resume: false) } } } }
+            .sheet(isPresented: $editHistory) { NativeEditHistoryView(store: store, itemId: task.id) }
+            .confirmationDialog("Incluir as subtarefas na cópia?", isPresented: $duplicatePrompt, titleVisibility: .visible) {
+                Button("Com subtarefas") { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: true) } } }
+                Button("Sem subtarefas") { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: false) } } }
+            }
         }
     }
     private var syncStatusText: String? { !serverReady || store.offline ? "Somente consulta" : saving ? "Salvando no servidor…" : task == baseline ? nil : "Ainda não salvo" }

@@ -34,6 +34,7 @@
   <key>NSRemindersUsageDescription</key><string>Transformar em tarefas do SaldoLeve os lembretes pendentes da lista que você escolher (por exemplo, os criados com “E aí Siri, me lembra…”) e marcá-los como concluídos depois que o servidor confirmar.</string>
   <key>UIApplicationShortcutItems</key><array>
     <dict><key>UIApplicationShortcutItemType</key><string>br.com.ilucascesar.saldoleve.new-task</string><key>UIApplicationShortcutItemTitle</key><string>Nova tarefa</string><key>UIApplicationShortcutItemIconSymbolName</key><string>plus.circle</string></dict>
+    <dict><key>UIApplicationShortcutItemType</key><string>br.com.ilucascesar.saldoleve.new-expense</string><key>UIApplicationShortcutItemTitle</key><string>Nova despesa</string><key>UIApplicationShortcutItemIconSymbolName</key><string>cart.badge.plus</string></dict>
     <dict><key>UIApplicationShortcutItemType</key><string>br.com.ilucascesar.saldoleve.pause-2h</string><key>UIApplicationShortcutItemTitle</key><string>Suspender avisos por 2 horas</string><key>UIApplicationShortcutItemIconSymbolName</key><string>bell.slash</string></dict>
     <dict><key>UIApplicationShortcutItemType</key><string>br.com.ilucascesar.saldoleve.pause-tomorrow</string><key>UIApplicationShortcutItemTitle</key><string>Suspender avisos até amanhã</string><key>UIApplicationShortcutItemIconSymbolName</key><string>moon.zzz</string></dict>
   </array>

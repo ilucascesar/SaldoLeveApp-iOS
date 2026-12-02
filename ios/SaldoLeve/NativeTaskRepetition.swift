@@ -6,6 +6,9 @@ struct NativeTaskRepetition: View {
     @State private var choice = "none"
     @State private var frequency = "monthly"
     @State private var interval = 1
+    @State private var basis = "day"
+    @State private var weekday = 1
+    @State private var ordinal = 1
     @State private var initialized = false
     @State private var wasRepeating = false
     private var checks: [JSONValue] { fields["checklist"]?.array ?? [] }
@@ -42,13 +45,27 @@ struct NativeTaskRepetition: View {
                         Picker("Período",selection:$frequency) {
                             Text("Dia(s)").tag("daily");Text("Semana(s)").tag("weekly");Text("Mês(es)").tag("monthly");Text("Ano(s)").tag("yearly")
                         }
+                        if frequency == "monthly" {
+                            Picker("Baseado em",selection:$basis) { Text("Dia do mês").tag("day"); Text("Dia da semana").tag("weekday") }
+                            if basis == "weekday" {
+                                Picker("Qual",selection:$ordinal) { Text("1ª").tag(1); Text("2ª").tag(2); Text("3ª").tag(3); Text("4ª").tag(4); Text("Última").tag(-1) }
+                                Picker("Dia da semana",selection:$weekday) {
+                                    ForEach(Array(NativeWeekdayNames.full.enumerated()), id: \.offset) { index, name in Text(name).tag(index) }
+                                }
+                            }
+                        }
                     }
                 }
             }.navigationTitle("Repetir tarefa").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) { Button("Aplicar") {
-                    fields["repeat"] = .object(["frequency":.string(choice == "none" ? "none" : choice == "custom" ? frequency : "monthly"),"interval":.number(Double(Int(choice) ?? (choice == "custom" ? interval : 1)))])
+                    let finalFrequency = choice == "none" ? "none" : choice == "custom" ? frequency : "monthly"
+                    var repeatFields: JSONObject = ["frequency":.string(finalFrequency),"interval":.number(Double(Int(choice) ?? (choice == "custom" ? interval : 1)))]
+                    if choice == "custom" && frequency == "monthly" && basis == "weekday" {
+                        repeatFields["weekday"] = .number(Double(weekday)); repeatFields["ordinal"] = .number(Double(ordinal))
+                    }
+                    fields["repeat"] = .object(repeatFields)
                     if choice != "none" && !wasRepeating { applyPending(force: false) }
                     dismiss()
                 }.bold() }
@@ -57,7 +74,8 @@ struct NativeTaskRepetition: View {
                 guard !initialized else { return }; initialized = true
                 let value = fields.record("repeat"); frequency = value.text("frequency").isEmpty ? "none" : value.text("frequency"); interval = max(1,value.integer("interval"))
                 wasRepeating = frequency != "none"
-                choice = frequency == "none" ? "none" : frequency == "monthly" && [1,6,12].contains(interval) ? String(interval) : "custom"
+                if let weekdayValue = value["weekday"]?.number { basis = "weekday"; weekday = Int(weekdayValue); ordinal = value.integer("ordinal") == 0 ? 1 : value.integer("ordinal") }
+                choice = frequency == "none" ? "none" : frequency == "monthly" && basis == "day" && [1,6,12].contains(interval) ? String(interval) : "custom"
                 if frequency == "none" { frequency = "monthly" }
             }
         }.presentationDetents([.medium,.large])

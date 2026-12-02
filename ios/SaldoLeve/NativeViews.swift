@@ -130,6 +130,10 @@ struct NativeRootView: View {
             store.message = "Avisos retomados."
         case NativeQuickActions.newTask:
             pendingURL = URL(string: "saldoleve://tasks?new=1"); openWidgetDestination()
+        case NativeQuickActions.newExpense:
+            guard !store.refreshing else { return }
+            if store.finance.canWrite { store.section = .dashboard; store.menuOpen = false; store.openedFinance = .init(kind: "transaction") }
+            else { store.message = "Sem conexão com o servidor. Atualize antes de lançar uma despesa." }
         default: break
         }
     }
