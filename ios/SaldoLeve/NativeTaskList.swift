@@ -52,8 +52,17 @@ struct NativeTaskList: View {
     @State private var projection = NativeTaskProjection()
     @State private var loadedRequest: NativeTaskRequest?
     @State private var projecting = false
-    private var items: [NativeTask] { loadedRequest?.revision == store.taskIndex.revision ? projection.items : [] }
-    private var groups: [NativeTaskGroup] { loadedRequest?.revision == store.taskIndex.revision ? projection.groups : [] }
+    private var groups: [NativeTaskGroup] {
+        guard let loadedRequest, loadedRequest.userID == store.user?.id else { return [] }
+        if loadedRequest.revision == store.taskIndex.revision { return projection.groups }
+        // Keep the rows in place while regrouping, using only the current,
+        // permission-filtered snapshot for their contents.
+        let visible = Dictionary(store.snapshot.items.map { ($0.id, $0) }, uniquingKeysWith: { _, current in current })
+        return projection.groups.compactMap { group in
+            let tasks = group.items.compactMap { visible[$0.id] }
+            return tasks.isEmpty ? nil : NativeTaskGroup(id: group.id, title: group.title, items: tasks)
+        }
+    }
     private var request: NativeTaskRequest {
         NativeTaskRequest(revision: store.taskIndex.revision, scope: scope.key, category: category, tag: tag, search: search, sort: sort.rawValue, page: page == .calendar ? "calendar" : page == .habits ? "habits" : "list", day: page == .calendar ? Calendar.current.startOfDay(for: calendarDay) : nil, groupDates: store.layout.taskGroupByDate, showDone: store.layout.taskShowCompleted, userID: store.user?.id ?? "", dateFilter: dateFilter)
     }
@@ -164,9 +173,10 @@ struct NativeTaskList: View {
         HStack(spacing: 10) { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField("Título, texto, etiqueta ou subtarefa…", text: $search).focused($searchFocused).submitLabel(.search).onSubmit { searchFocused = false }; if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) } } }.padding(12).background(nativePaper, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 14).padding(.bottom, 6)
     }
     private var taskCollection: some View {
-        List {
+        let visibleGroups = groups
+        return List {
             Section {
-                if projecting { ProgressView("Organizando tarefas…").font(.caption) }; if page == .list && store.layout.taskShowSummaries { summaries }
+                if page == .list && store.layout.taskShowSummaries { summaries }
                 if !dateFilter.valid { Text("A data inicial deve ser anterior ou igual à data final.").font(.caption).foregroundStyle(.red) }
                 if page == .calendar { NativeCalendarGrid(store: store, selection: $calendarDay, categoryID: category) }
                 if !category.isEmpty && store.layout.taskShowAmounts { NativeMoneySummaryLine(store: store, categoryID: category) }
@@ -174,8 +184,8 @@ struct NativeTaskList: View {
                 if !tag.isEmpty { Button { tag = "" } label: { Label("#\(tag) · limpar etiqueta", systemImage: "xmark.circle") }.font(.caption) }
                 if store.snapshot.hasMoreItems { Text("Mostrando o limite de 5.000 tarefas da API.").font(.caption).foregroundStyle(.secondary) }
             }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            if items.isEmpty && !projecting { emptyState }
-            ForEach(groups) { group in
+            if visibleGroups.allSatisfy({ $0.items.isEmpty }) && !projecting { emptyState }
+            ForEach(visibleGroups) { group in
                 Section {
                     if !collapsed.contains(group.id) || group.title.isEmpty {
                         ForEach(group.items) { task in

@@ -166,7 +166,7 @@ import UserNotifications
                         Toggle("Parabéns enviados", isOn: Binding(get: { value.isCompleted() }, set: { value = value.settingCompleted($0) }))
                     } footer: { Text(value.currentOccurrence().map { "Refere-se ao aniversário de " + $0.formatted(.dateTime.day().month(.wide).year()) + ". Concluído, ele para de avisar e continua no mesmo lugar da lista." } ?? "") }
                 }
-                if let issue { Section { Text(issue).foregroundStyle(.red).font(.footnote) } }
+                if !store.connectionProblem, let issue { Section { Text(issue).foregroundStyle(.red).font(.footnote) } }
                 if !original.fields.text("id").isEmpty { Section { Button("Excluir aniversário", role: .destructive) { removing = true } } }
             }.disabled(!platform.canWrite || working).navigationTitle(original.fields.text("id").isEmpty ? "Novo aniversário" : "Aniversário").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -178,7 +178,7 @@ import UserNotifications
                     guard offline, !working else { return }
                     value = platform.snapshot.birthdays.first { $0.id == original.id } ?? original
                     yearText = value.year.map(String.init) ?? ""
-                    issue = "Sem conexão. Somente consulta aos dados confirmados; alterações não salvas foram descartadas."
+                    issue = nil; removing = false
                 }
                 .onChange(of: platform.snapshot.birthdays) { values in
                     guard !working else { return }

@@ -34,7 +34,7 @@ struct NativeLayoutSettings: View {
                     }
                 } header: { Text(screen.rawValue) } footer: { Text(screen == .task ? "Configure o modelo aqui e aplique dentro de cada tarefa, no menu de copiar e compartilhar a lista. Nome, data e anexo continuam visíveis." : "Somente os ajustes desta área aparecem aqui. O simulador acompanha a área escolhida. Salve para confirmar na conta.") }
                 Section { Button("Restaurar ajustes desta área",role:.destructive) { reset = true } }
-            if let issue { Section { Text(issue).font(.footnote) } }
+            if !store.connectionProblem, let issue { Section { Text(issue).font(.footnote) } }
             }.disabled(!platform.canWrite || working).navigationTitle("Layout e personalização").navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .top, spacing: 0) { NativeSimulatorPanel(store: store, layout: layout, screen: $screen) { fullSimulator = true } }
                 .sheet(isPresented: $fullSimulator) { NativeSimulatorFullScreen(store: store, draft: layout, screen: $screen) }
@@ -43,7 +43,7 @@ struct NativeLayoutSettings: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Salvar", action: saveChanges).disabled(!platform.canWrite || working) }
                 }
                 .task { guard !initialized else { return }; await platform.refresh(); guard !Task.isCancelled else { return }; layout = store.layout; revision = platform.snapshot.revision; initialized = true }
-                .onChange(of: store.offline) { offline in guard offline, !working else { return }; layout = store.layout; revision = platform.snapshot.revision; issue = "Sem conexão. Alterações de layout não confirmadas foram descartadas." }
+                .onChange(of: store.offline) { offline in guard offline, !working else { return }; layout = store.layout; revision = platform.snapshot.revision; issue = nil; reset = false }
                 .onChange(of: platform.snapshot.revision) { next in guard !working, next != revision else { return }; layout = store.layout; revision = next; issue = "Layout atualizado com a versão do servidor." }
                 .confirmationDialog("Restaurar os ajustes desta área?", isPresented: $reset, titleVisibility: .visible) { Button("Restaurar layout") { layout.resetArea(screen.key) } } message: { Text("O simulador mostra o resultado. As outras áreas e as escolhas individuais das tarefas serão preservadas. Toque em Salvar para aplicar.") }
     }

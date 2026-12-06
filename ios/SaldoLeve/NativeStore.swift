@@ -258,7 +258,7 @@ final class NativeStore: ObservableObject {
         }
         section = NativeAppSection(key: layout.startPage)
         pathMonitor.pathUpdateHandler = { [weak self] path in
-            let available = path.status == .satisfied
+            let available = path.status != .unsatisfied
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let reconnecting = !self.networkAvailable && available

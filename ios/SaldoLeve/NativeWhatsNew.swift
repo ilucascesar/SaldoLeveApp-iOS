@@ -30,7 +30,7 @@ struct NativeWhatsNewView: View {
                 if loaded && !notes.flag("available") { Text("As novidades desta versão não estão disponíveis no servidor.").foregroundStyle(.secondary) }
                 if let issue { Text(issue).font(.footnote).foregroundStyle(.red); Button("Tentar novamente") { Task { await load() } } }
                 if notes.flag("available") {
-                    Toggle("Não mostrar novamente nesta versão", isOn: $dontShow).disabled(busy)
+                    Toggle("Não mostrar novamente nesta versão", isOn: $dontShow).disabled(busy || !store.canWrite)
                     Text("Você pode rever esta tela em Configurações → Novidades da versão.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Button(busy ? "Salvando…" : "Continuar") { Task { await finish() } }
@@ -53,11 +53,12 @@ struct NativeWhatsNewView: View {
     }
     private func finish() async {
         guard !busy else { return }
+        if store.connectionProblem { dismiss(); return }
         if notes.flag("available") && dontShow != notes.flag("dismissed") { await saveChoice() }
         if dontShow == notes.flag("dismissed") { dismiss() }
     }
     private func saveChoice() async {
-        guard !busy else { return }
+        guard !busy, store.canWrite else { return }
         busy = true; issue = nil
         defer { busy = false }
         do {

@@ -84,7 +84,7 @@ struct NativeFinanceScreen: View {
     }
     private var monthHeader: some View {
         VStack {
-            HStack { Label(NativeFinanceFormat.month(data.month), systemImage: "calendar").font(.system(size: 13 * layout.textScale, weight: .semibold)); Spacer(); if finance.loading { ProgressView() } else { Text("Mês em aberto").font(.caption2).foregroundStyle(.secondary) } }
+            HStack { Label(NativeFinanceFormat.month(data.month), systemImage: "calendar").font(.system(size: 13 * layout.textScale, weight: .semibold)); Spacer(); Text("Mês em aberto").font(.caption2).foregroundStyle(.secondary) }
             #if DEBUG
             if store.isPreview && ProcessInfo.processInfo.arguments.contains("--preview-dashboard-refresh") {
                 Text("Consultas confirmadas: \(finance.fixtureRefreshes)").accessibilityIdentifier("finance-read-count")

@@ -90,14 +90,14 @@ enum NativeRemoteSettingsPage: Equatable { case menus, features, birthdays }
                 } header: { Text("Contatos") } footer: { Text("Com o acesso aos Contatos permitido, aniversários novos ou alterados no iPhone entram automaticamente ao abrir o SaldoLeve. Somente nome e data são enviados; nada é excluído quando um contato some.") }
                 Section("Novos cadastros") { TextField("Grupo para novos aniversariantes", text: string("birthdayDefaults", "group", fallback: "Amigos")) }
                 }
-                if let issue = issue ?? platform.issue { Section { Text(issue).font(.footnote).foregroundStyle(.secondary) } }
+                if !store.connectionProblem, let issue { Section { Text(issue).font(.footnote).foregroundStyle(.secondary) } }
             }.disabled(!platform.canWrite || working).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     if !embedded { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() }.disabled(working) } }
                     ToolbarItem(placement: .confirmationAction) { Button(page == .birthdays ? "Aplicar a todos" : "Salvar") { Task { working = true; defer { working = false }; do { try await platform.saveConfig(config, revision: revision, applyBirthdayDefaults: page == .birthdays); dismiss() } catch { issue = error.localizedDescription } } }.bold().disabled(!platform.canWrite || working) }
                 }
                 .task { await platform.refresh(); config = platform.snapshot.config; revision = platform.snapshot.revision }
-                .onChange(of: store.offline) { offline in guard offline, !working else { return }; config = platform.snapshot.config; revision = platform.snapshot.revision; issue = "Sem conexão. Alterações não confirmadas foram descartadas." }
+                .onChange(of: store.offline) { offline in guard offline, !working else { return }; config = platform.snapshot.config; revision = platform.snapshot.revision; issue = nil }
                 .onChange(of: platform.snapshot.revision) { next in guard !working else { return }; config = platform.snapshot.config; revision = next; issue = "As opções foram atualizadas com os dados do servidor." }
     }
 }
