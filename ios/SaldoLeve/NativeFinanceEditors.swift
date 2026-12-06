@@ -167,12 +167,21 @@ struct NativeTransactionEditor: View {
     @State private var installments = 2
     @State private var installmentStart = 1
     @State private var day = Date()
+    @State private var chosenInvoiceMonth = ""
+    @State private var invoiceMonthOrigin = ""
     @State private var hasEnd = false
     @State private var end = Date()
     @State private var note = ""
     @State private var issue: String?
     @Environment(\.dismiss) private var dismiss
     private var editing: Bool { !original.text("id").isEmpty }
+    private var isCard: Bool { finance.snapshot.expense(expenseID).text("type") == "card" }
+    private var purchaseMonth: String { String(NativeFinanceFormat.day(day).prefix(7)) }
+    private var invoiceMonthKey: String { expenseID + "|" + purchaseMonth }
+    private var invoiceMonth: String {
+        invoiceMonthKey == invoiceMonthOrigin && !chosenInvoiceMonth.isEmpty
+            ? chosenInvoiceMonth : NativeFinanceFormat.shiftMonth(purchaseMonth, by: 1)
+    }
     private var selectableExpenses: [JSONObject] { finance.snapshot.expenses.filter { $0["active"] != .bool(false) || $0.text("id") == original.text("expenseId") } }
     var body: some View {
         NavigationStack {
@@ -182,6 +191,9 @@ struct NativeTransactionEditor: View {
                     TextField("Descrição", text: $description).onChange(of: description) { description = String($0.prefix(150)) }
                     Picker("Tipo", selection: $type) { ForEach(["single", "fixed", "installment", "refund"], id: \.self) { Text(NativeFinanceFormat.type($0)).tag($0) } }
                     DatePicker(type == "refund" ? "Data do estorno" : "Data da compra", selection: $day, displayedComponents: .date)
+                    if isCard {
+                        Stepper("Vencimento: " + NativeFinanceFormat.month(invoiceMonth), onIncrement: { shiftInvoiceMonth(1) }, onDecrement: { shiftInvoiceMonth(-1) })
+                    }
                     Picker("Categoria", selection: $category) { ForEach(Array(Set(finance.snapshot.categories.map { $0.text("name") } + [category, "Outros"])).sorted(), id: \.self) { Text($0).tag($0) } }
                     TextField(type == "refund" ? "Valor devolvido" : "Valor total", text: $amount).keyboardType(.decimalPad)
                     if type == "refund" { Text("Informe um valor positivo. O estorno será abatido pelo servidor.").font(.footnote).foregroundStyle(.secondary) }
@@ -192,7 +204,7 @@ struct NativeTransactionEditor: View {
                         Stepper("Começar na parcela \(installmentStart)", value: $installmentStart, in: 1...installments)
                         HStack { TextField("Ou informe o valor da parcela", text: $parcel).keyboardType(.decimalPad); Button("Calcular total") { do { amount = NativeFinanceFormat.input(try NativeFinanceFormat.amount(parcel) * Double(installments)) } catch { issue = error.localizedDescription } } }
                         if let cents = NativeDate.cents(amount), cents > 0 { Text("Parcela aproximada: \(NativeFinanceFormat.money(Double(cents / installments) / 100)). O servidor ajusta os centavos na última parcela.").font(.footnote).foregroundStyle(.secondary) }
-                        Text("A primeira parcela entra no mês seguinte à data da compra, seguindo a regra do site.").font(.footnote).foregroundStyle(.secondary)
+                        if !isCard { Text("A primeira parcela entra no mês seguinte à data da compra.").font(.footnote).foregroundStyle(.secondary) }
                         if !original.text("settledMonth").isEmpty { Text("Este parcelamento está quitado. Alterar o período pode remover a quitação; o servidor fará essa validação.").font(.footnote).foregroundStyle(.orange) }
                     }
                 }
@@ -209,15 +221,25 @@ struct NativeTransactionEditor: View {
                     description = original.text("desc"); type = original.text("type").isEmpty ? "single" : original.text("type"); category = original.text("category").isEmpty ? "Outros" : original.text("category")
                     amount = editing ? NativeFinanceFormat.input(original.decimal("amount")) : ""; installments = max(2, original.integer("installments")); installmentStart = max(1, original.integer("installmentNoAtStart")); note = original.text("note")
                     day = NativeFinanceFormat.date(original.text("date")) ?? NativeFinanceFormat.date(finance.snapshot.month + "-01") ?? Date()
+                    chosenInvoiceMonth = original.text("invoiceMonth")
+                    if chosenInvoiceMonth.isEmpty && editing { chosenInvoiceMonth = finance.snapshot.transactionCalculation(original.text("id")).text("from") }
+                    invoiceMonthOrigin = invoiceMonthKey
                     hasEnd = !original.text("endMonth").isEmpty; end = NativeFinanceFormat.date(original.text("endMonth") + "-01") ?? day
                 }
         }.interactiveDismissDisabled(finance.busy)
             .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
+    private func shiftInvoiceMonth(_ offset: Int) {
+        let candidate = NativeFinanceFormat.shiftMonth(invoiceMonth, by: offset)
+        guard candidate >= purchaseMonth else { return }
+        chosenInvoiceMonth = candidate
+        invoiceMonthOrigin = invoiceMonthKey
+    }
     private func save() {
         Task { do {
             var body: JSONObject = ["expenseId": .string(expenseID), "desc": .string(description.trimmingCharacters(in: .whitespacesAndNewlines)), "category": .string(category), "amount": .number(try NativeFinanceFormat.amount(amount)), "type": .string(type), "date": .string(NativeFinanceFormat.day(day)), "note": .string(note)]
             if editing { body["id"] = original["id"]; body["version"] = original["version"] ?? .string("") }
+            if isCard { body["invoiceMonth"] = .string(invoiceMonth) }
             if type == "installment" { body["installments"] = .number(Double(installments)); body["installmentStart"] = .number(Double(installmentStart)) }
             if type == "fixed" { body["endMonth"] = hasEnd ? .string(String(NativeFinanceFormat.day(end).prefix(7))) : .null }
             let response = try await finance.save(editing ? "update_transaction" : "create_transaction", body)
@@ -238,7 +260,14 @@ struct NativeTransactionDetail: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { NativeFinanceTransactionRow(data: finance.snapshot, transaction: transaction); LabeledContent("Valor total", value: NativeFinanceFormat.money(transaction.decimal("amount"))); if !transaction.text("note").isEmpty { Text(transaction.text("note")) } }
+                Section {
+                    NativeFinanceTransactionRow(data: finance.snapshot, transaction: transaction)
+                    LabeledContent("Valor total", value: NativeFinanceFormat.money(transaction.decimal("amount")))
+                    if finance.snapshot.expense(transaction.text("expenseId")).text("type") == "card", !calculation.text("from").isEmpty {
+                        LabeledContent("Mês do vencimento", value: NativeFinanceFormat.month(calculation.text("from")))
+                    }
+                    if !transaction.text("note").isEmpty { Text(transaction.text("note")) }
+                }
                 if transaction.text("type") == "installment" {
                     Section("Parcelamento") {
                         LabeledContent("Parcelas", value: "\(transaction.integer("installments"))")

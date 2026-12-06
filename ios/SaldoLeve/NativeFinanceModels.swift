@@ -51,6 +51,12 @@ enum NativeFinanceFormat {
         return f.date(from: String(raw.prefix(10)))
     }
     static func day(_ date: Date) -> String { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/Sao_Paulo"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: date) }
+    static func shiftMonth(_ month: String, by offset: Int) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo") ?? .current
+        guard let start = date(month + "-01"), let target = calendar.date(byAdding: .month, value: offset, to: start) else { return month }
+        return String(day(target).prefix(7))
+    }
     static func month(_ raw: String) -> String {
         guard let date = date(String(raw.prefix(7)) + "-01") else { return raw }
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "pt_BR"); formatter.timeZone = TimeZone(identifier: "America/Sao_Paulo"); formatter.dateFormat = "MMMM 'de' yyyy"

@@ -33,13 +33,12 @@ enum NativeInvoiceText {
         let names = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
         return names[number - 1] + " de " + String(year)
     }
-    /// Mês de referência = mês anterior ao vencimento (a fatura que vence em setembro é a de agosto).
-    static func monthBefore(dueDate: String) -> String {
-        let parts = dueDate.prefix(7).split(separator: "-")
-        guard parts.count == 2, var year = Int(parts[0]), var number = Int(parts[1]) else { return "" }
-        number -= 1
-        if number < 1 { number = 12; year -= 1 }
-        return String(format: "%04d-%02d", year, number)
+    static func dueMonth(_ date: String) -> String {
+        let value = String(date.prefix(7))
+        let parts = value.split(separator: "-")
+        guard value.count == 7, parts.count == 2, Int(parts[0]) != nil,
+              let number = Int(parts[1]), (1...12).contains(number) else { return "" }
+        return value
     }
 }
 
@@ -192,6 +191,7 @@ struct NativeInvoiceFlow: View {
     @State private var started = false
 
     private var total: Double { statement?.decimal("total") ?? 0 }
+    private var dueMonth: String { NativeInvoiceText.dueMonth(statement?.text("dueDate") ?? "") }
     private func matches(_ item: NativeInvoiceMonth) -> Bool { abs(item.value - total) < 0.05 }
     private var selected: NativeInvoiceMonth? { months.first { $0.month == month } }
     private var canSave: Bool { statement != nil && !working && (selected.map(matches) ?? false) }
@@ -275,11 +275,19 @@ struct NativeInvoiceFlow: View {
             }
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(.secondary) }
         }
-        Section("Mês da fatura") {
-            if months.isEmpty {
+        Section("Mês do vencimento") {
+            if !dueMonth.isEmpty {
+                LabeledContent("Vencimento no PDF", value: NativeInvoiceText.month(dueMonth))
+                if let selected {
+                    LabeledContent("No Saldo Leve", value: NativeInvoiceText.money(selected.value))
+                }
+                if !(selected.map(matches) ?? false) {
+                    Text("Confira o valor desse mês em Informar fatura. Para salvar a análise, ele deve bater com o total do PDF.").font(.footnote).foregroundStyle(.orange)
+                }
+            } else if months.isEmpty {
                 Text("Este cartão ainda não tem valor de fatura registrado em nenhum mês. Use Informar fatura no cartão e tente de novo.").foregroundStyle(.secondary)
             }
-            ForEach(months) { item in
+            ForEach(dueMonth.isEmpty ? months : []) { item in
                 Button { month = item.month } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -293,7 +301,7 @@ struct NativeInvoiceFlow: View {
                     }
                 }
             }
-            if !months.isEmpty && !months.contains(where: matches) {
+            if dueMonth.isEmpty && !months.isEmpty && !months.contains(where: matches) {
                 Text("Nenhum mês tem fatura de " + NativeInvoiceText.money(total) + " no Saldo Leve. O estudo só é lançado quando o total do PDF é igual ao da fatura do mês; corrija o valor em Informar fatura, se for o caso.")
                     .font(.footnote).foregroundStyle(.orange)
             }
@@ -395,8 +403,8 @@ struct NativeInvoiceFlow: View {
             months = list.objects("months").map { NativeInvoiceMonth(month: $0.text("month"), value: $0.decimal("value"), analyzed: $0.flag("analyzed")) }
             let amount = read.decimal("total")
             let matching = months.filter { abs($0.value - amount) < 0.05 }
-            let due = NativeInvoiceText.monthBefore(dueDate: read.text("dueDate"))
-            month = (matching.first(where: { $0.month == due }) ?? matching.first)?.month ?? ""
+            let due = NativeInvoiceText.dueMonth(read.text("dueDate"))
+            month = due.isEmpty ? (matching.first(where: { $0.month == read.text("month") }) ?? matching.first)?.month ?? "" : due
             replace = false
             note = info
             statement = read
