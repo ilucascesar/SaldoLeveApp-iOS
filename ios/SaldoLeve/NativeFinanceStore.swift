@@ -7,7 +7,6 @@ final class NativeFinanceStore: ObservableObject {
     @Published var loading = false
     @Published var needsSync = true
     @Published var syncedAt: Date?
-    @Published var issue: String?
     @Published var busy = false
     private var refreshTask: Task<Void, Never>?
     private var refreshID = UUID()
@@ -15,7 +14,7 @@ final class NativeFinanceStore: ObservableObject {
     @Published var fixtureRefreshes = 0
     #endif
     init(parent: NativeStore) { self.parent = parent }
-    var canWrite: Bool { parent.canWrite && !needsSync && !loading && !busy }
+    var canWrite: Bool { parent.canWrite && !needsSync && !busy }
     func refresh() async {
         if let refreshTask { await refreshTask.value; return }
         let id = UUID(); refreshID = id
@@ -41,23 +40,25 @@ final class NativeFinanceStore: ObservableObject {
             #endif
             return
         }
-        guard parent.networkAvailable else { needsSync = true; issue = "Sem conexão com o servidor. Somente consulta."; return }
+        guard parent.networkAvailable else { needsSync = true; return }
         let userID = parent.user?.id
         loading = true; defer { if refreshID == id { loading = false } }
         do {
             let revision = snapshot.fields.text("revisionToken")
             if !revision.isEmpty && !needsSync && !busy && !parent.offline {
-                let state = try await parent.api.get(JSONObject.self, action: "sync_status", query: ["domain": "finance"])
+                let state = try await parent.retryRead { try await self.parent.api.get(JSONObject.self, action: "sync_status", query: ["domain": "finance"]) }
                 if state.text("revisionToken") == revision { return }
             }
-            let next = try await parent.api.get(NativeFinanceSnapshot.self, action: "bootstrap")
+            let next = try await parent.retryRead { try await self.parent.api.get(NativeFinanceSnapshot.self, action: "bootstrap") }
             guard parent.user?.id == userID, refreshID == id else { return }
-            snapshot = next; needsSync = false; syncedAt = Date(); issue = nil
+            if next.fields != snapshot.fields { snapshot = next }
+            needsSync = false; syncedAt = Date()
+            parent.domainConfirmed(.finance)
             if parent.offline || parent.needsSync { await parent.refresh() }
             await parent.refreshExpenseReminders()
         } catch {
             guard !NativeRequestError.isCancellation(error), refreshID == id else { return }
-            parent.noteConnectionFailure(error); needsSync = true; issue = error.localizedDescription
+            parent.domainFailed(.finance); needsSync = true
         }
     }
     @discardableResult
@@ -79,7 +80,7 @@ final class NativeFinanceStore: ObservableObject {
         }
     }
     private func cancelRefresh() { refreshID = UUID(); refreshTask?.cancel(); refreshTask = nil; loading = false }
-    func reset() { cancelRefresh(); snapshot = NativeFinanceSnapshot(); needsSync = true; syncedAt = nil; issue = nil }
+    func reset() { cancelRefresh(); snapshot = NativeFinanceSnapshot(); needsSync = true; syncedAt = nil }
     private func preview() {
         #if DEBUG
         let month = String(NativeFinanceFormat.day(Date()).prefix(7))

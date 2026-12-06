@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import CryptoKit
+import OSLog
 
 struct NativeEnvelope<T: Decodable>: Decodable {
     var ok: Bool
@@ -50,6 +51,8 @@ final class NativeAPI {
     private let deviceName: String
     var reviewWarnings: (([JSONObject]) async -> Bool)?
     var reviewDuplicate: ((String) async -> Bool)?
+    var canSubmitChanges: (() -> Bool)?
+    var onWriteFailure: ((Error) -> Void)?
     private var pendingOperations: [String: String] = [:]
     private var acceptedReviews: [String: String] = [:]
     private var acceptedDuplicates = Set<String>()
@@ -89,7 +92,7 @@ final class NativeAPI {
             request.setValue(token ?? csrf, forHTTPHeaderField: "X-CSRF-Token")
         }
         let (bytes, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw NativeFailure("Resposta inválida da hospedagem.") }
+        guard let http = response as? HTTPURLResponse else { throw NativeFailure("Resposta inválida da hospedagem.", status: 502) }
         if let cookieHeader = http.value(forHTTPHeaderField: "Set-Cookie"), let origin = http.url {
             let values = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": cookieHeader], for: origin)
             if let value = values.first(where: { $0.name == "SALDOLEVESESSID" }) {
@@ -105,7 +108,7 @@ final class NativeAPI {
         guard let result = decoded else {
             throw NativeFailure(response.statusCode == 404
                 ? "Envie mobile-auth.php e config/mobile-auth.php para a HostGator antes de usar esta versão nativa."
-                : "A hospedagem não respondeu com a API esperada. Confira a atualização do servidor.", status: response.statusCode)
+                : "A hospedagem não respondeu com a API esperada. Confira a atualização do servidor.", status: (200..<300).contains(response.statusCode) ? 502 : response.statusCode)
         }
         guard result.ok, (200..<300).contains(response.statusCode), let data = result.data else {
             throw NativeFailure(result.message ?? "Não foi possível concluir a solicitação.", status: response.statusCode)
@@ -175,6 +178,13 @@ final class NativeAPI {
         return result.flag("current")
     }
     func post(action: String, body: JSONObject) async throws -> JSONObject {
+        let changesData = !["closure_detail", "org_duplicates", "smart_preview"].contains(action)
+            && !(action == "org_task_protection" && body.text("operation") == "unlock")
+        do { return try await submit(action: action, body: body, changesData: changesData) }
+        catch { if changesData { onWriteFailure?(error) }; throw error }
+    }
+    private func submit(action: String, body: JSONObject, changesData: Bool) async throws -> JSONObject {
+        if changesData { try requireWritableSession() }
         var payload = body
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         var fingerprintBody = body; fingerprintBody.removeValue(forKey: "_smartConfirmation")
@@ -199,12 +209,13 @@ final class NativeAPI {
             }
             if !warnings.isEmpty { payload["_smartConfirmation"] = .string(token) }
         }
+        if changesData { try requireWritableSession() }
         let key: String?
         if action == "smart_preview" { key = nil }
         else { key = pendingOperations[fingerprint] ?? "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString)"; pendingOperations[fingerprint] = key }
         let (bytes, response) = try await transport(file: "api.php", query: ["api": action], body: payload, operationKey: key)
         guard let envelope = try? JSONDecoder().decode(NativeEnvelope<JSONObject>.self, from: bytes) else {
-            throw NativeFailure("Resposta inválida ao salvar. Sincronize e confira antes de reenviar.", status: response.statusCode)
+            throw NativeFailure("Resposta inválida ao salvar. Sincronize e confira antes de reenviar.", status: (200..<300).contains(response.statusCode) ? 502 : response.statusCode)
         }
         guard envelope.ok && (200..<300).contains(response.statusCode) else {
             if response.statusCode < 500 && envelope.data?.flag("operationPending") != true { pendingOperations.removeValue(forKey: fingerprint) }
@@ -214,6 +225,9 @@ final class NativeAPI {
         var result = envelope.data ?? [:]
         if let message = envelope.message { result["message"] = .string(message) }
         return result
+    }
+    private func requireWritableSession() throws {
+        guard canSubmitChanges?() != false else { throw NativeFailure("Os dados estão em modo de consulta.", status: 423) }
     }
     func attachmentData(id: String) async throws -> Data {
         let (bytes, response) = try await transport(file: "api.php", query: ["api": "org_download", "id": id])
@@ -245,14 +259,13 @@ enum NativeCache {
     private static let io = DispatchQueue(label: "SaldoLeve.cache", qos: .utility)
     private static let lock = NSLock()
     private static var latest: [String: UUID] = [:]
-    static func enqueue(_ value: NativeLocalData, id: String, completion: @escaping (Bool) -> Void) {
+    static func enqueue(_ value: NativeLocalData, id: String) {
         let token = UUID(); lock.lock(); latest[id] = token; lock.unlock()
         io.async {
             lock.lock(); let current = latest[id] == token; lock.unlock()
             guard current else { return }
-            let success: Bool
-            do { try write(value, id: id); success = true } catch { success = false }
-            DispatchQueue.main.async { completion(success) }
+            do { try write(value, id: id) }
+            catch { Logger(subsystem: "br.com.ilucascesar.saldoleve", category: "cache").error("Falha ao atualizar a cópia para consulta offline.") }
         }
     }
     static func url(_ id: String) -> URL {

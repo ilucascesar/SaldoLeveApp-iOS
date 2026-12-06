@@ -26,9 +26,13 @@ final class NativeStore: ObservableObject {
     @Published var working = false
     @Published var offline = false
     @Published var needsSync = true
-    // True only after a request to the server actually failed. While the first
-    // refresh is still running the app shows "Atualizando", not "Sem conexão".
-    @Published var connectionProblem = false
+    @Published private(set) var connectionProblem = false
+    @Published private(set) var offlineAccepted = false
+    private var sessionRestored = false
+    private var restoringSession = false
+    private var organizerConfirmed = false
+    enum SyncDomain { case finance, platform }
+    private var failedDomains: Set<SyncDomain> = []
     @Published var requiresPasswordChange = false
     @Published var message: String?
     @Published var syncedAt: Date?
@@ -246,6 +250,8 @@ final class NativeStore: ObservableObject {
         api = NativeAPI(address: address)
         previousUserID = UserDefaults.standard.string(forKey: "nativeUser-" + api.storageID)
         api.reviewWarnings = { warnings in await NativeWarningPresenter.confirm(warnings) }
+        api.canSubmitChanges = { [weak self] in self?.serverReady == true }
+        api.onWriteFailure = { [weak self] error in self?.noteConnectionFailure(error) }
         api.reviewDuplicate = { names in
             await NativeWarningPresenter.decide(title: "Possível cobrança duplicada",
                 message: "Já existe algo parecido em nome, valor e vencimento:\n\n" + names + "\n\nConfira antes de continuar.", accept: "Salvar mesmo assim")
@@ -257,8 +263,8 @@ final class NativeStore: ObservableObject {
                 guard let self else { return }
                 let reconnecting = !self.networkAvailable && available
                 self.networkAvailable = available
-                if !available { self.offline = true; self.needsSync = true; self.finance.needsSync = true }
-                if reconnecting && self.user != nil && !self.isPreview { await self.refresh() }
+                if !available && (self.user != nil || self.connectionProblem) { self.markOffline() }
+                if reconnecting && !self.starting && !self.isPreview { await self.recheckConnection() }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "SaldoLeve.connection"))
@@ -283,7 +289,38 @@ final class NativeStore: ObservableObject {
         if startTask == nil { startTask = Task { await start() } }
         await startTask?.value
     }
-    var canWrite: Bool { user != nil && networkAvailable && !offline && !needsSync && !working }
+    var serverReady: Bool { user != nil && networkAvailable && !offline && !needsSync }
+    var canWrite: Bool { serverReady && !working }
+    var canViewOffline: Bool { user != nil && (syncedAt != nil || confirmedSnapshot.configured) }
+    func acceptOffline() { offlineAccepted = true }
+
+    private func markOffline() {
+        organizerConfirmed = false
+        if !offline { offline = true }
+        if !needsSync { needsSync = true }
+        if !finance.needsSync { finance.needsSync = true }
+        if !connectionProblem { message = nil; offlineAccepted = false; connectionProblem = true }
+    }
+
+    private func clearConnectionProblem() {
+        if connectionProblem { connectionProblem = false }
+        if offlineAccepted { offlineAccepted = false }
+    }
+
+    func domainFailed(_ domain: SyncDomain) {
+        markOffline()
+        failedDomains.insert(domain)
+    }
+
+    func domainConfirmed(_ domain: SyncDomain) {
+        guard failedDomains.remove(domain) != nil else { return }
+        finishConnectionCheck()
+    }
+
+    private func finishConnectionCheck() {
+        guard organizerConfirmed, failedDomains.isEmpty, networkAvailable else { return }
+        offline = false; needsSync = false; clearConnectionProblem(); syncedAt = Date()
+    }
     var editableCategories: [NativeCategory] { snapshot.lists.filter { $0.canEdit } }
     func canEdit(_ task: NativeTask) -> Bool { canWrite && !taskLocked(task.id) && taskIndex.categories[task.categoryID]?.canEdit == true }
     func category(_ task: NativeTask) -> String { taskIndex.categories[task.categoryID]?.name ?? "Categoria" }
@@ -300,22 +337,41 @@ final class NativeStore: ObservableObject {
             loading = false
         }
         defer { loading = false; starting = false }
+        await restoreSession()
+    }
+
+    func recheckConnection() async {
+        guard !starting, !working, !locked else { return }
+        if sessionRestored && user != nil { await refresh() }
+        else if connectionProblem { await restoreSession() }
+        if organizerConfirmed && (failedDomains.contains(.finance) || section != .tasks) { await finance.refresh() }
+    }
+
+    private func restoreSession() async {
+        guard !restoringSession else { return }
+        guard networkAvailable else { markOffline(); return }
+        restoringSession = true; defer { restoringSession = false }
         do {
-            let session = try await api.restore()
+            let session = try await retryRead { try await self.api.restore() }
+            sessionRestored = true
             apply(session)
             if session.authenticated { await refresh() }
+            else { offline = false; clearConnectionProblem() }
         } catch {
-            offline = true; needsSync = true; connectionProblem = !NativeRequestError.isCancellation(error)
-            if let e = error as? NativeFailure, [401, 428].contains(e.status) {
+            guard !NativeRequestError.isCancellation(error) else { return }
+            if let e = error as? NativeFailure, [401, 403, 428].contains(e.status) {
                 user = nil; api.clearSession(); reminders.clear(disable: false)
-                _ = try? await api.restore()
+                if let session = try? await api.restore() { sessionRestored = true; apply(session) }
+                offline = false; clearConnectionProblem()
+            } else {
+                markOffline()
             }
-            if user == nil { report(error) }
         }
     }
     private func apply(_ session: NativeSession) {
         requiresPasswordChange = session.requiresPasswordChange
         if let next = session.user, next.id != previousUserID {
+            failedDomains.removeAll(); organizerConfirmed = false
             taskAccessGeneration = UUID()
             unlockedTasks.removeAll(); publishTasks(NativeSnapshot()); syncedAt = nil
             finance.reset(); platform.reset()
@@ -330,8 +386,10 @@ final class NativeStore: ObservableObject {
         working = true; defer { working = false }
         do {
             let session = try await api.login(user: name, password: password, changingPassword: requiresPasswordChange)
+            sessionRestored = true
             apply(session)
             if session.authenticated { await refresh() }
+            else { offline = false; clearConnectionProblem() }
         } catch {
             if let failure = error as? NativeFailure, failure.status == 419 { _ = try? await api.restore() }
             report(error)
@@ -361,58 +419,61 @@ final class NativeStore: ObservableObject {
         if let syncFixture {
             snapshot.items = snapshot.items.map { $0.id == syncFixture.id ? syncFixture : $0 }
             taskIndex = NativeTaskIndex(snapshot, userID: user?.id ?? "")
-            offline = false; needsSync = false; syncedAt = Date(); return
+            offline = false; needsSync = false; clearConnectionProblem(); syncedAt = Date(); return
         }
         #endif
         guard let id = user?.id, !refreshing else { return }
-        guard networkAvailable else { offline = true; needsSync = true; return }
+        guard networkAvailable else { markOffline(); return }
         refreshing = true; defer { refreshing = false }
         let protectionAtStart = protectionUpdate
         do {
             if !confirmedSnapshot.revisionToken.isEmpty && !offline && !needsSync && !working {
-                let change = try await api.get(JSONObject.self, action: "sync_status", query: ["domain": "organizer"])
-                if change.text("revisionToken") == confirmedSnapshot.revisionToken {
+                let change = try await retryRead { try await self.api.get(JSONObject.self, action: "sync_status", query: ["domain": "organizer"]) }
+                if change.text("revisionToken") == confirmedSnapshot.revisionToken && !offline && !needsSync {
                     await platform.refresh(); await refreshExpenseReminders(); await refreshGeneralReminders()
                     return
                 }
             }
-            let next = try await load(NativeSnapshot.self, action: "org_bootstrap")
+            let next = try await retryRead { try await self.api.get(NativeSnapshot.self, action: "org_bootstrap") }
             guard next.configured else { throw NativeFailure(next.message ?? "Atualize as tabelas de Tarefas na hospedagem.") }
             guard user?.id == id, protectionAtStart == protectionUpdate else { return }
             UserDefaults.standard.set(next.preferences.text("theme"), forKey: "nativeTheme")
-            let visible = projectTasks(next)
-            let accessAtStart = taskAccessGeneration
-            let index = await Task.detached(priority: .userInitiated) { NativeTaskIndex(visible, userID: id) }.value
-            guard user?.id == id, protectionAtStart == protectionUpdate else { return }
-            confirmedSnapshot = next
-            taskIndex = accessAtStart == taskAccessGeneration ? index : NativeTaskIndex(projectTasks(next), userID: id)
-            snapshot = projectTasks(next)
-            offline = false; needsSync = false; connectionProblem = false; syncedAt = Date()
+            if next != confirmedSnapshot {
+                let visible = projectTasks(next)
+                let accessAtStart = taskAccessGeneration
+                let index = await Task.detached(priority: .userInitiated) { NativeTaskIndex(visible, userID: id) }.value
+                guard user?.id == id, protectionAtStart == protectionUpdate else { return }
+                confirmedSnapshot = next
+                taskIndex = accessAtStart == taskAccessGeneration ? index : NativeTaskIndex(projectTasks(next), userID: id)
+                snapshot = projectTasks(next)
+            }
+            guard networkAvailable else { markOffline(); return }
+            organizerConfirmed = true; finishConnectionCheck()
             persist()
             await refreshExpenseReminders(); await refreshGeneralReminders(); await platform.refresh()
         } catch {
             if NativeRequestError.isCancellation(error) { return }
-            offline = true; needsSync = true; connectionProblem = true
+            guard user?.id == id else { return }
             if let e = error as? NativeFailure, [401, 428].contains(e.status) {
                 user = nil; api.clearSession(); reminders.clear(disable: false)
+                offline = false; needsSync = true; clearConnectionProblem()
+            } else {
+                markOffline()
             }
-            // A dropped connection is already shown by the top banner; an alert
-            // on every automatic refresh only interrupts. Server messages still show.
-            if !Self.isConnectionError(error) { report(error) }
         }
     }
     // Right after the app returns from the background the first request often
     // fails with "connection lost"; one quick retry avoids a false offline state.
-    private func load<T: Decodable>(_ type: T.Type, action: String) async throws -> T {
-        do { return try await api.get(type, action: action) }
+    func retryRead<T>(_ read: () async throws -> T) async throws -> T {
+        do { return try await read() }
         catch {
             guard Self.isConnectionError(error), !NativeRequestError.isCancellation(error), networkAvailable else { throw error }
             try await Task.sleep(nanoseconds: 1_500_000_000)
-            return try await api.get(type, action: action)
+            return try await read()
         }
     }
     static func isConnectionError(_ error: Error) -> Bool {
-        error is URLError || (error as? NativeFailure).map { $0.status == 0 || $0.status >= 500 } == true
+        !NativeRequestError.isCancellation(error) && (error is URLError || (error as? NativeFailure).map { $0.status >= 500 } == true)
     }
     func refreshExpenseReminders() async {
         guard user != nil, !isPreview else { return }
@@ -456,11 +517,14 @@ final class NativeStore: ObservableObject {
             throw error
         }
     }
-    func noteConnectionFailure(_ error: Error) {
-        guard !NativeRequestError.isCancellation(error) else { return }
+    @discardableResult
+    func noteConnectionFailure(_ error: Error) -> Bool {
+        guard !NativeRequestError.isCancellation(error) else { return false }
         if !networkAvailable || Self.isConnectionError(error) {
-            offline = true; needsSync = true; finance.needsSync = true; connectionProblem = true
+            markOffline()
+            return true
         }
+        return false
     }
     @discardableResult
     func save(_ task: NativeTask) async throws -> NativeTask {
@@ -588,21 +652,25 @@ final class NativeStore: ObservableObject {
         taskAccessGeneration = UUID()
         reminders.clear(); user = nil; previousUserID = nil; UserDefaults.standard.removeObject(forKey: "nativeUser-" + api.storageID); unlockedTasks.removeAll(); publishTasks(NativeSnapshot())
         finance.reset(); platform.reset(); openedFinance = nil; expenseReminderIssue = nil
-        syncedAt = nil; offline = false; needsSync = true; connectionProblem = false; locked = false
+        failedDomains.removeAll(); organizerConfirmed = false
+        syncedAt = nil; offline = false; needsSync = true; clearConnectionProblem(); locked = false
     }
     func persist() {
         guard let user else { return }
-        NativeCache.enqueue(NativeLocalData(user: user, snapshot: confirmedSnapshot, syncedAt: syncedAt), id: api.storageID) { [weak self] success in
-            if !success && self?.user?.id == user.id { self?.message = "Não foi possível atualizar a cópia de consulta neste iPhone. Os dados confirmados permanecem no servidor." }
-        }
+        NativeCache.enqueue(NativeLocalData(user: user, snapshot: confirmedSnapshot, syncedAt: syncedAt), id: api.storageID)
     }
     func unlock() async {
         let context = LAContext()
         do {
-            if try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Acessar suas tarefas e comprovantes") { locked = false }
+            if try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Acessar suas tarefas e comprovantes") {
+                locked = false
+                await recheckConnection()
+            }
         } catch { message = "Não foi possível desbloquear o aplicativo." }
     }
-    func report(_ error: Error) { message = error.localizedDescription }
+    func report(_ error: Error) {
+        if !NativeRequestError.isCancellation(error), !noteConnectionFailure(error) { message = error.localizedDescription }
+    }
     func reorder(_ ordered: [NativeTask]) async throws {
         // Revision checks still run for every item. Stop on a conflict so later
         // tasks are never silently reordered against stale data.
@@ -670,7 +738,7 @@ extension NativeStore {
         taskIndex = NativeTaskIndex(data, userID: "preview"); snapshot = data; loading = false; starting = false; offline = false; needsSync = false; locked = false; syncedAt = Date()
         if ProcessInfo.processInfo.arguments.contains("--preview-current-offline") {
             var current = project; current.fields["title"] = .string("Versão atual no iPhone"); current.fields["revision"] = .number(2)
-            offline = true; needsSync = true; connectionProblem = true
+            markOffline()
             snapshot.items = snapshot.items.map { $0.id == project.id ? current : $0 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.openedTask = project }
         }

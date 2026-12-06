@@ -9,10 +9,12 @@ struct NativeInvoiceFlowSheet: View {
     var body: some View {
         NavigationStack {
             Form { NativeInvoiceFlow(api: finance.parent.api, preselectedCard: cardID) { dismiss() } }
+                .disabled(!finance.canWrite)
                 .navigationTitle("Lançar fatura")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
+        .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
 }
 

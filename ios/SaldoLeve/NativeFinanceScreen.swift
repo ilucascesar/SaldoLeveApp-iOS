@@ -39,8 +39,6 @@ struct NativeFinanceScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: layout.spacing) {
                     if layout.showMonth { monthHeader }
-                    if let issue = finance.issue { Text(issue).font(.footnote).foregroundStyle(.red) }
-                    if finance.needsSync { Button("Sincronizar despesas") { Task { await finance.refresh() } }.disabled(finance.loading) }
                     if section == .dashboard { dashboard }
                     else if section == .transactions { transactionContent }
                     else { expenseContent }
@@ -52,7 +50,7 @@ struct NativeFinanceScreen: View {
                 .refreshable { await finance.refresh() }
                 .toolbar { toolbar }
                 .sheet(item: $route) { NativeFinanceModal(finance: finance, route: $0) }
-                .task { if finance.needsSync { await finance.refresh() } }
+                .task(id: store.starting) { if !store.starting && finance.needsSync { await finance.refresh() } }
                 .onAppear { if !initialized { status = layout.expenseDefaultFilter; initialized = true } }
                 .onChange(of: scenePhase) { phase in
                     if phase == .active && (store.section == section || secondary) && !store.isPreview && !finance.busy && (finance.needsSync || Date().timeIntervalSince(finance.syncedAt ?? .distantPast) > 15) { Task { await finance.refresh() } }
@@ -71,10 +69,10 @@ struct NativeFinanceScreen: View {
                 Button("Configurações") { route = .init(kind: "settings") }
                 Button("Próximas faturas") { route = .init(kind: "future") }
                 Button("Meses fechados") { route = .init(kind: "closures") }
-                Button("Lançar fatura (PDF)") { route = .init(kind: "invoiceFlow") }
+                Button("Lançar fatura (PDF)") { route = .init(kind: "invoiceFlow") }.disabled(!finance.canWrite)
                 Button("Panorama das faturas") { route = .init(kind: "panorama") }
-                Button("Informar renda") { route = .init(kind: "income") }
-                Button("Fechar mês") { route = .init(kind: "close") }
+                Button("Informar renda") { route = .init(kind: "income") }.disabled(!finance.canWrite)
+                Button("Fechar mês") { route = .init(kind: "close") }.disabled(!finance.canWrite)
                 Button("Exportar lançamentos CSV") { export("lancamentos") }
                 Button("Exportar resumo mensal CSV") { export("meses") }
             } label: { Image(systemName: "ellipsis.circle") }

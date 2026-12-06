@@ -67,8 +67,7 @@ import UserNotifications
                     if platform.enabled("contactsSync") { Text(NativeBirthdayContacts.authorized ? "Aniversários novos ou alterados nos Contatos entram automaticamente ao abrir o SaldoLeve." : "Depois de importar uma vez e permitir os Contatos, novos aniversários entram automaticamente.") }
                 }
                 Section { Button { settings = true } label: { Label("Configurações de aniversariantes", systemImage: "gearshape") } }
-                if !store.networkAvailable || store.offline { Section { Label("Sem conexão · somente consulta", systemImage: "wifi.slash").foregroundStyle(.orange) } }
-                if let message = issue ?? platform.issue { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
+                if !store.connectionProblem, let issue { Section { Text(issue).font(.footnote).foregroundStyle(.secondary) } }
                 Section("\(filtered.count) aniversariante(s)") {
                     if filtered.isEmpty { Text(platform.text("birthdayEmpty", fallback: "Nenhum aniversário neste filtro.")).foregroundStyle(.secondary) }
                     ForEach(filtered) { value in
@@ -102,7 +101,7 @@ import UserNotifications
                     }
                 }
             }.navigationTitle(platform.label("birthdays")).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }; ToolbarItem(placement: .primaryAction) { if platform.loading { ProgressView() } else { Button { Task { await platform.refresh() } } label: { Image(systemName: "arrow.clockwise") } } } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }; ToolbarItem(placement: .primaryAction) { Button { Task { await store.recheckConnection() } } label: { Image(systemName: "arrow.clockwise") } } }
                 .sheet(item: $editing) { NativeBirthdayEditor(platform: platform, original: $0) }
                 .sheet(isPresented: $settings) { NativeSettingsView(store: store, initialPage: .birthdays) }
                 .sheet(isPresented: $importing) { NativeBirthdayImportView(platform: platform) }

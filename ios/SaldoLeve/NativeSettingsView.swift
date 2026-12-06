@@ -83,6 +83,7 @@ struct NativeSettingsView: View {
                             ForEach(pages) { page in
                                 NavigationLink(value: page) { Label(page.title, systemImage: page.icon) }
                                     .accessibilityIdentifier("settings-" + page.rawValue)
+                                    .disabled(store.offline && ![.account, .about, .whatsNew].contains(page))
                             }
                         }
                     }
@@ -176,16 +177,16 @@ private struct NativeAccountSettings: View {
         Form {
             Section { Label(store.user?.name ?? "", systemImage: "person.crop.circle.fill").font(.headline); Text(store.user?.login ?? "").foregroundStyle(.secondary) }
             Section("Acesso neste iPhone") {
-                Toggle("Proteger com Face ID ou código", isOn: $biometrics)
+                Toggle("Proteger com Face ID ou código", isOn: $biometrics).disabled(store.offline)
                 NavigationLink { NativeDeviceSettings(store: store) } label: { Label("Aparelhos conectados e login salvo", systemImage: "iphone.gen3") }
             }
             Section("Sua conta") {
-                NavigationLink("Trocar senha") { NativePasswordChange(store: store) }
-                if isAdmin { NavigationLink("Usuários") { NativeUserAdministration(store: store) } }
+                NavigationLink("Trocar senha") { NativePasswordChange(store: store) }.disabled(!store.canWrite)
+                if isAdmin { NavigationLink("Usuários") { NativeUserAdministration(store: store) }.disabled(!store.canWrite) }
             }
             Section("Sincronização") {
                 if let date = store.syncedAt { LabeledContent("Última confirmação", value: date.formatted(date: .abbreviated, time: .shortened)) }
-                Button("Sincronizar agora") { Task { await store.refresh() } }.disabled(store.refreshing || store.working)
+                Button("Sincronizar agora") { Task { await store.recheckConnection() } }.disabled(store.refreshing || store.working)
                 Text("Os dados confirmados no servidor prevalecem. Sem conexão, o aplicativo permite somente consulta.").font(.footnote).foregroundStyle(.secondary)
             }
             Section { Button("Sair da conta", role: .destructive) { logout = true }.disabled(store.working) }

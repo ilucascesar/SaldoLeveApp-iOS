@@ -44,5 +44,6 @@ struct NativeIncomeEditor: View {
                     ToolbarItem(placement: .confirmationAction) { Button(finance.busy ? "Salvando…" : "Salvar") { Task { do { _ = try await finance.save("save_income", draft.payload()); dismiss() } catch { issue = error.localizedDescription } } }.disabled(!finance.canWrite || preview == nil || finance.snapshot.month != draft.month) }
                 }
         }.interactiveDismissDisabled(finance.busy)
+            .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
 }

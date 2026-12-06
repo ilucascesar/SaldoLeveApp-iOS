@@ -30,7 +30,7 @@ import CryptoKit
     }
     func reset() { snapshot = NativePlatformSnapshot(); loaded = false; issue = nil }
     func refresh(afterWrite: Bool = false) async {
-        guard parent.user != nil, parent.networkAvailable, !parent.offline, !loading, !saving || afterWrite else { return }
+        guard parent.user != nil, parent.networkAvailable, !loading, !saving || afterWrite else { return }
         #if DEBUG
         if parent.isPreview { if !loaded { preview() }; return }
         #endif
@@ -40,17 +40,25 @@ import CryptoKit
             if loaded && !saving && !parent.working {
                 let revision = snapshot.revisionToken
                 if !revision.isEmpty {
-                    let state = try await parent.api.get(JSONObject.self, action: "sync_status", query: ["domain": "platform"])
-                    if state.text("revisionToken") == revision { return }
+                    let state = try await parent.retryRead { try await self.parent.api.get(JSONObject.self, action: "sync_status", query: ["domain": "platform"]) }
+                    if state.text("revisionToken") == revision {
+                        issue = nil; parent.domainConfirmed(.platform)
+                        return
+                    }
                 }
             }
-            let next = try await parent.api.get(NativePlatformSnapshot.self, action: "platform_bootstrap")
+            let next = try await parent.retryRead { try await self.parent.api.get(NativePlatformSnapshot.self, action: "platform_bootstrap") }
             guard parent.user?.id == userID else { return }
             snapshot = next; loaded = true; issue = nil; applyRemoteLayout()
+            parent.domainConfirmed(.platform)
             parent.reminders.update(parent.reminderSnapshot, birthdays: enabled("birthdays") ? next.birthdays : [], places: NativePlace.list(next.config))
             parent.objectWillChange.send()
             if !contactsSyncing { Task { await syncContactsIfNeeded() } }
-        } catch { guard !NativeRequestError.isCancellation(error) else { return }; parent.noteConnectionFailure(error); issue = "Não foi possível atualizar os novos recursos. Confira a atualização da HostGator. " + error.localizedDescription }
+        } catch {
+            guard !NativeRequestError.isCancellation(error), parent.user?.id == userID else { return }
+            parent.domainFailed(.platform)
+            issue = "Não foi possível confirmar os dados no servidor."
+        }
     }
     private func applyRemoteLayout() {
         let changes = snapshot.config.record("layout")

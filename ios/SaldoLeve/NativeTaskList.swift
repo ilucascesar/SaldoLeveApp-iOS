@@ -99,6 +99,12 @@ struct NativeTaskList: View {
                 }
             }
             .alert("Salvar filtro", isPresented: $savingFilter) { TextField("Nome do filtro", text: $filterName); Button("Cancelar", role: .cancel) {}; Button("Salvar") { saveFilter() } } message: { Text("Guarda categoria, busca, etiqueta e filtro, também no site.") }
+            .onChange(of: store.offline) { offline in
+                if offline {
+                    quick = ""; pendingQuick = nil; quickFocused = false
+                    savingFilter = false; filterName = ""; duplicatePrompt = nil; bulkTrash = false
+                }
+            }
             .onAppear {
                 if !initialized { scope = .all; sort = NativeTaskSort(rawValue: store.layout.taskDefaultSort) ?? .due; dateFilter = store.layout.taskDateFilter; page = store.layout.taskDefaultView == "calendar" ? .calendar : store.layout.taskDefaultView == "habits" ? .habits : .list; initialized = true }
                 if let categoryID { category = categoryID }; if let day { calendarDay = day; page = .calendar }
@@ -136,10 +142,10 @@ struct NativeTaskList: View {
             Menu {
                 Button("Filtros e ordenação") { filtersOpen = true }
                 Button { selecting.toggle(); selected.removeAll() } label: { Label(selecting ? "Cancelar seleção" : "Selecionar tarefas", systemImage: "checkmark.circle") }
-                Button { Task { await store.refresh() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
-                Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }
+                Button { Task { await store.recheckConnection() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
+                Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }.disabled(!store.canWrite)
                 Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
-                if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") } }
+                if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") }.disabled(!store.canWrite) }
                 Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
                 Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
                 Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
@@ -166,7 +172,6 @@ struct NativeTaskList: View {
                 if !category.isEmpty && store.layout.taskShowAmounts { NativeMoneySummaryLine(store: store, categoryID: category) }
                 if canAdd && store.layout.taskQuickCapture { quickAdd }
                 if !tag.isEmpty { Button { tag = "" } label: { Label("#\(tag) · limpar etiqueta", systemImage: "xmark.circle") }.font(.caption) }
-                if store.offline || store.needsSync { HStack { Label("Sem conexão com o servidor · somente consulta", systemImage: "wifi.slash"); Spacer(); Button("Atualizar") { Task { await store.refresh() } }.disabled(store.refreshing) }.font(.caption).foregroundStyle(.secondary) }
                 if store.snapshot.hasMoreItems { Text("Mostrando o limite de 5.000 tarefas da API.").font(.caption).foregroundStyle(.secondary) }
             }.listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
             if items.isEmpty && !projecting { emptyState }
@@ -231,8 +236,8 @@ struct NativeTaskList: View {
             Circle().fill(Color(nativeHex: category.fields.text("color"))).frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 1) { Text(category.name).font(.system(size: 14, weight: .medium)).lineLimit(1); Text("Convite para compartilhar").font(.caption).foregroundStyle(.secondary) }
             Spacer()
-            Button("Recusar") { Task { await store.respondInvite(category.id, accept: false) } }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
-            Button("Aceitar") { Task { await store.respondInvite(category.id, accept: true) } }.font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(nativeBlue)
+            Button("Recusar") { Task { await store.respondInvite(category.id, accept: false) } }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary).disabled(!store.canWrite)
+            Button("Aceitar") { Task { await store.respondInvite(category.id, accept: true) } }.font(.caption.weight(.semibold)).buttonStyle(.plain).foregroundStyle(nativeBlue).disabled(!store.canWrite)
         }.padding(.horizontal, 12).padding(.vertical, 6)
     }
     private var allTags: [String] { store.taskIndex.tags }
@@ -270,7 +275,7 @@ struct NativeTaskList: View {
     private func consumeNavigation() { if let id = store.taskCategoryRequest { category = id; scope = .all; page = .list; tag = ""; search = ""; store.taskCategoryRequest = nil }; if let key = store.taskScopeRequest { choose(TaskScope(key: key)); store.taskScopeRequest = nil } }
     private func closeDrawer() { withAnimation(.easeInOut(duration: 0.22)) { drawer = false } }
     private func newTask() {
-        guard store.canWrite else { store.message = "Sem conexão com o servidor. Atualize antes de criar uma tarefa."; return }
+        guard store.canWrite else { return }
         guard let id = currentCategory?.canEdit == true ? currentCategory?.id : store.editableCategories.first?.id else { return }
         var task = NativeTask.draft(categoryID: id)
         if let date = contextDate { task.fields["dueAt"] = .string(NativeDate.iso(date)) }
@@ -282,7 +287,7 @@ struct NativeTaskList: View {
         guard !adding, !quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let id = currentCategory?.canEdit == true ? currentCategory?.id : store.editableCategories.first?.id else { return }
         let draft = pendingQuick ?? NativeQuickCapture.parse(quick, categoryID: id, categories: store.editableCategories, defaultDate: contextDate)
         guard !draft.title.isEmpty else { return }
-        if !store.canWrite { store.message = "Sem conexão com o servidor. A tarefa não foi salva."; return }
+        guard store.canWrite else { return }
         adding = true; pendingQuick = draft
         Task { do { _ = try await store.save(draft); quick = ""; pendingQuick = nil; quickFocused = true } catch { pendingQuick = nil; store.report(error) }; adding = false }
     }
@@ -396,7 +401,7 @@ struct NativeCalendarGrid: View {
                 ForEach(["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"], id: \.self) { Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary) }
                 ForEach(days, id: \.self) { day in let selected = calendar.isDate(day, inSameDayAs: selection)
                     Button { selection = day } label: { VStack(spacing: 3) { Text("\(calendar.component(.day, from: day))").font(.system(size: 14, weight: selected || calendar.isDateInToday(day) ? .semibold : .regular)).frame(width: 30, height: 30).background(selected ? nativeBlue : .clear, in: Circle()).foregroundStyle(selected ? Color.white : calendar.isDateInToday(day) ? nativeBlue : Color.primary); HStack(spacing: 2) { ForEach(0..<min(3, count(day)), id: \.self) { _ in Circle().fill(nativeBlue.opacity(0.6)).frame(width: 3, height: 3) } }.frame(height: 3) }.frame(maxWidth: .infinity).opacity(calendar.isDate(day, equalTo: month, toGranularity: .month) || week ? 1 : 0.35) }.buttonStyle(.plain).accessibilityLabel(day.formatted(date: .complete, time: .omitted) + ", \(count(day)) tarefas")
-                        .contextMenu { Button("Nova tarefa neste dia") { selection = day; newTask(day) }.disabled(store.editableCategories.isEmpty) }
+                        .contextMenu { Button("Nova tarefa neste dia") { selection = day; newTask(day) }.disabled(!store.canWrite || store.editableCategories.isEmpty) }
                 }
             }
             HStack { Text(selection.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "pt_BR"))).capitalized).font(.system(size: 14, weight: .semibold)); Spacer() }.padding(.top, 5)

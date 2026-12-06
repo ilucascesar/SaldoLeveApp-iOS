@@ -211,7 +211,7 @@ struct NativeCategory: Codable, Identifiable, Equatable {
     var archived: Bool { fields.flag("archived") }
     var pendingInvite: Bool { fields.flag("pendingInvite") }
 }
-struct NativeSnapshot: Codable {
+struct NativeSnapshot: Codable, Equatable {
     var configured: Bool = false
     var message: String?
     var lists: [NativeCategory] = []

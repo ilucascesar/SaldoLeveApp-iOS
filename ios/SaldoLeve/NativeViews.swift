@@ -14,8 +14,15 @@ struct NativeRootView: View {
     @State private var wasInBackground = false
     @State private var whatsNew = false
     @State private var checkedRelease = ""
+    @State private var connectionAlert: UIAlertController?
+    @State private var retryingConnection = false
+    @State private var dismissedWithoutCache = false
     @AppStorage("nativeAppearance") private var appearance = "system"
     private var active: Bool { scenePhase == .active }
+    private var showConnectionAlert: Bool {
+        active && !store.starting && !store.locked && store.connectionProblem && !store.offlineAccepted
+            && !retryingConnection && !dismissedWithoutCache
+    }
     var body: some View {
         Group {
             if store.locked {
@@ -35,6 +42,8 @@ struct NativeRootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.undoNotice?.id)
         .sheet(isPresented: $whatsNew) { NavigationStack { NativeWhatsNewView(store: store) } }
         .task(id: releaseCheckKey) { await checkRelease() }
+        .task(id: showConnectionAlert) { await presentConnectionAlert() }
+        .onChange(of: store.connectionProblem) { if !$0 { dismissedWithoutCache = false } }
         .overlay {
             // Hides the data in the app switcher. Brief inactive moments (Face ID,
             // Central de Controle, a banner) no longer cover the screen and blink.
@@ -46,28 +55,14 @@ struct NativeRootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let notice = store.undoNotice { NativeUndoBanner(store: store, notice: notice) }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if store.user != nil && (!store.networkAvailable || store.connectionProblem) && (store.offline || store.needsSync || !store.networkAvailable) {
-                HStack {
-                    Label("Sem conexão com o servidor · somente consulta", systemImage: "wifi.slash").font(.caption)
-                    Spacer()
-                    if store.refreshing { ProgressView().controlSize(.small) }
-                    else { Button("Atualizar") { Task { await store.refresh() } }.font(.caption.bold()).disabled(!store.networkAvailable) }
-                }.padding(10).background(Color.orange.opacity(0.15)).accessibilityIdentifier("server-offline-banner")
-            } else if store.user != nil && store.offline {
-                // Opening: last confirmed data on screen while the server answers.
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Atualizando com o servidor…").font(.caption); Spacer() }
-                    .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 6).background(.bar).accessibilityIdentifier("server-refresh-banner")
-            }
-        }
         .task { if store.isPreview { store.loadPreview() } else { await store.ensureStarted() }; NativeQuickActions.refresh(); runQuickAction(); await NativeRemindersImport.shared.run(store) }
         .task(id: active) {
             guard active, !store.isPreview else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 guard !Task.isCancelled else { return }
-                if store.user != nil && store.networkAvailable && !store.working && !store.locked {
-                    await store.refresh(); if store.section != .tasks { await store.finance.refresh() }
+                if store.networkAvailable && !store.working && !store.locked && (store.user != nil || store.connectionProblem) {
+                    await store.recheckConnection()
                     await NativeRemindersImport.shared.run(store)
                 }
             }
@@ -83,23 +78,66 @@ struct NativeRootView: View {
         .onChange(of: store.section) { section in if section != .tasks { store.relockTasks() } }
         .onChange(of: quickActions.pending) { _ in runQuickAction() }
         .onChange(of: scenePhase) { phase in
-            if phase == .background { wasInBackground = true; store.relockTasks(); NativeBackgroundRefresh.schedule() } else if phase == .active { wasInBackground = false }
+            if phase == .background { wasInBackground = true; store.relockTasks(); NativeBackgroundRefresh.schedule() }
             if phase != .active { store.persist() }
             if phase == .background && UserDefaults.standard.bool(forKey: "nativeBiometrics") { store.locked = store.user != nil }
             if phase == .active {
+                let returning = wasInBackground
+                wasInBackground = false
                 openWidgetDestination()
-                if !store.isPreview && store.user != nil && !store.working {
+                if returning && !store.isPreview {
                     Task {
-                        await store.refresh(); if store.section != .tasks { await store.finance.refresh() }
+                        await store.recheckConnection()
                         // "E aí Siri, me lembra…" lands in Lembretes; bring it in on return.
                         await NativeRemindersImport.shared.run(store)
                     }
                 }
             }
         }
-        .alert("SaldoLeve", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
+        .alert("SaldoLeve", isPresented: Binding(get: { store.message != nil && !store.connectionProblem }, set: { if !$0 { store.message = nil } })) {
             Button("OK") { store.message = nil }
         } message: { Text(store.message ?? "") }
+    }
+    @MainActor private func presentConnectionAlert() async {
+        guard showConnectionAlert else {
+            connectionAlert?.dismiss(animated: true)
+            connectionAlert = nil
+            return
+        }
+        // A sheet or a keyboard may still be completing its transition.
+        while !Task.isCancelled && showConnectionAlert {
+            if let presenter = NativeWarningPresenter.activeController(), !(presenter is UIAlertController),
+               !presenter.isBeingPresented, presenter.viewIfLoaded?.window != nil {
+                let title = store.networkAvailable ? "Sem conexão" : "Sem internet"
+                let message = store.canViewOffline
+                    ? "Quer continuar offline, apenas para consultar os dados salvos?"
+                    : "Conecte-se para carregar seus dados."
+                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                if store.canViewOffline {
+                    alert.addAction(UIAlertAction(title: "Continuar offline", style: .default) { _ in
+                        connectionAlert = nil
+                        store.acceptOffline()
+                    })
+                } else {
+                    alert.addAction(UIAlertAction(title: "Agora não", style: .cancel) { _ in
+                        connectionAlert = nil
+                        dismissedWithoutCache = true
+                    })
+                }
+                alert.addAction(UIAlertAction(title: "Tentar novamente", style: .default) { _ in
+                    connectionAlert = nil
+                    retryingConnection = true
+                    Task {
+                        await store.recheckConnection()
+                        retryingConnection = false
+                    }
+                })
+                connectionAlert = alert
+                presenter.present(alert, animated: true)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
     }
     private var releaseCheckKey: String {
         guard active, !store.starting, !store.needsSync, !store.locked, !store.isPreview,
@@ -133,7 +171,6 @@ struct NativeRootView: View {
         case NativeQuickActions.newExpense:
             guard !store.refreshing else { return }
             if store.finance.canWrite { store.section = .dashboard; store.menuOpen = false; store.openedFinance = .init(kind: "transaction") }
-            else { store.message = "Sem conexão com o servidor. Atualize antes de lançar uma despesa." }
         default: break
         }
     }
@@ -149,7 +186,6 @@ struct NativeRootView: View {
             guard !store.refreshing else { return }
             pendingURL = nil
             if store.canWrite, let category = store.editableCategories.first?.id { store.openedTask = NativeTask.draft(categoryID: category) }
-            else { store.message = "Sem conexão com o servidor. Atualize antes de criar uma tarefa." }
             return
         }
         let id = items.first { $0.name == "id" }?.value

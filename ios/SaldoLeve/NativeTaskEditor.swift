@@ -117,7 +117,7 @@ struct NativeTaskEditor: View {
                         Divider()
                         Group {
                             Button { detailsSheet = true } label: { Label("Mais opções da tarefa…", systemImage: "slider.horizontal.3") }.accessibilityIdentifier("task-more-options")
-                            Button { installmentGenerator = true } label: { Label("Gerar parcelas ou série", systemImage: "list.number") }.disabled(saving)
+                            Button { installmentGenerator = true } label: { Label("Gerar parcelas ou série", systemImage: "list.number") }.disabled(!editable || saving)
                             if task.checks.contains(where: task.usesManualPayment) { Button { openPayment() } label: { Label("Pagar / antecipar parcelas", systemImage: "creditcard") }.disabled(saving || !store.canWrite) }
                             if !task.id.isEmpty, task.fields["repeat"]?.object.text("frequency") == "monthly", task.isActive {
                                 Button { pauseMenu = true } label: { Label(task.paused ? "Retomar cobrança" : "Pausar cobrança", systemImage: "pause.circle") }.disabled(!store.canWrite || task != baseline || saving)
@@ -127,7 +127,7 @@ struct NativeTaskEditor: View {
                                 Button { editHistory = true } label: { Label("Histórico de edições", systemImage: "clock.arrow.circlepath") }
                                 Button { if task.checks.isEmpty { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: true) } } } else { duplicatePrompt = true } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
                                 ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar tarefa", systemImage: "square.and.arrow.up") }
-                                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(saving)
+                                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(!editable || saving)
                                 Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
                             }
                         }.disabled(!editable || loading || closing)
@@ -168,7 +168,7 @@ struct NativeTaskEditor: View {
             .sheet(isPresented: Binding(get: { checklistShare != nil }, set: { if !$0 { checklistShare = nil } })) {
                 if let checklistShare { NativeShareSheet(items: [checklistShare]) }
             }
-            .alert("Não foi possível concluir", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            .alert("Não foi possível concluir", isPresented: Binding(get: { failure != nil && !store.connectionProblem }, set: { if !$0 { failure = nil } })) {
                 Button("Continuar editando") { failure = nil }
                 Button("Fechar sem salvar", role: .destructive) { saved = true; dismiss() }
             } message: { Text(failure ?? "") }
@@ -181,7 +181,7 @@ struct NativeTaskEditor: View {
             }
         }
     }
-    private var syncStatusText: String? { !serverReady || store.offline ? "Somente consulta" : saving ? "Salvando no servidor…" : task == baseline ? nil : "Ainda não salvo" }
+    private var syncStatusText: String? { store.offline || !serverReady ? nil : saving ? "Salvando no servidor…" : task == baseline ? nil : "Ainda não salvo" }
     private func editNote(_ check: NativeRecord) {
         noteViewCheck = nil
         Task {
@@ -258,7 +258,6 @@ struct NativeTaskEditor: View {
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
             checklistSection
             if showComments || !comments.isEmpty { commentsSection }
-            if store.offline || !store.networkAvailable { Text("Sem conexão com o servidor. Somente consulta: não é possível editar ou salvar.").font(.footnote).foregroundStyle(.orange).listRowSeparator(.hidden) }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(nativePaper).scrollDismissesKeyboard(.interactively)
         .task(id: loading) {
@@ -272,7 +271,7 @@ struct NativeTaskEditor: View {
     private var synchronizedList: some View {
         editorList
         .overlay(alignment: .bottomTrailing) {
-            if !saveStatus.isEmpty {
+            if !saveStatus.isEmpty && !store.offline {
                 Label(saveStatus, systemImage: saving ? "arrow.triangle.2.circlepath" : "checkmark")
                     .font(.caption2).foregroundStyle(.secondary).padding(7)
                     .background(.regularMaterial, in: Capsule()).padding(8).allowsHitTesting(false)
@@ -299,10 +298,11 @@ struct NativeTaskEditor: View {
         .onChange(of: store.offline) { offline in if offline { connectionLost() } }
         .onChange(of: store.networkAvailable) { available in if !available { connectionLost() } }
         .onChange(of: store.syncedAt) { _ in
-            guard !saving, !loading, !reloading, !task.id.isEmpty else { return }
+            guard !saving, !loading, !reloading else { return }
             guard task == baseline, newCheck.isEmpty else { return }
+            if task.id.isEmpty { serverReady = store.serverReady; return }
             if let remote = store.snapshot.items.first(where: { $0.id == task.id }), !serverReady || remote != baseline {
-                adoptServer(remote, status: "Atualizado com os dados do servidor")
+                adoptServer(remote)
             }
         }
         .onChange(of: scenePhase) { phase in
@@ -604,10 +604,10 @@ struct NativeTaskEditor: View {
                     ? "Este item mudou no servidor. Carreguei a versão atual; as alterações não confirmadas foram descartadas."
                     : "O salvamento não foi confirmado. A tela mostra os dados que estão no servidor."
             } else {
-                store.noteConnectionFailure(reason)
+                let disconnected = store.noteConnectionFailure(reason)
                 replaceTask(baseline); newCheck = ""; serverReady = false
-                saveStatus = "Não salvo no servidor"
-                syncNotice = "Não foi possível confirmar o salvamento. Conecte-se e atualize para conferir os dados do servidor. Não foi criado rascunho neste iPhone."
+                saveStatus = disconnected ? "" : "Não salvo no servidor"
+                syncNotice = disconnected ? nil : "Não foi possível confirmar o salvamento. Atualize para conferir os dados do servidor."
             }
             return false
         }
@@ -636,20 +636,19 @@ struct NativeTaskEditor: View {
         installmentSelection = nil; installmentGenerator = false; remindersOptions = false; reordering = false; movingCheck = nil
     }
     private func connectionLost() {
-        dismissEditingSheets()
+        dismissEditingSheets(); duplicatePrompt = false; pauseMenu = false; failure = nil
         autosave?.cancel(); serverReady = false
         guard !saving else { return }
         replaceTask(store.snapshot.items.first(where: { $0.id == task.id }) ?? baseline)
         baseline = task; newCheck = ""
-        saveStatus = "Somente consulta"
-        syncNotice = "Sem conexão com o servidor. A edição está bloqueada; alterações não confirmadas não ficam guardadas como rascunho."
+        saveStatus = ""; syncNotice = nil
     }
     private func retrySync() async {
         guard !saving, !reloading else { return }
-        if !store.isPreview { await store.refresh() }
+        if !store.isPreview { await store.recheckConnection() }
         guard store.canWrite else { connectionLost(); return }
         guard task == baseline, newCheck.isEmpty else { return }
-        autosave?.cancel(); serverReady = false
+        autosave?.cancel()
         if task.id.isEmpty { task = baseline; newCheck = ""; serverReady = true; syncNotice = nil }
         else { await reload() }
     }
@@ -671,17 +670,19 @@ struct NativeTaskEditor: View {
     }
     private func reload() async {
         guard !task.id.isEmpty, store.networkAvailable, !store.offline, store.editorSyncEnabled, !reloading, task == baseline, newCheck.isEmpty else { return }
-        reloading = true; autosave?.cancel(); serverReady = false
+        reloading = true
         defer { reloading = false }
         do {
-            let details = try await store.taskDetails(task.id)
+            let details = try await store.retryRead { try await store.taskDetails(task.id) }
             guard let item = details["item"], case .object(let fields) = item else { throw NativeFailure("Resposta de tarefa incompleta.") }
-            adoptServer(NativeTask(fields))
+            guard !Task.isCancelled, task == baseline, newCheck.isEmpty else { return }
+            let current = NativeTask(fields)
+            if !serverReady || current != baseline { adoptServer(current) }
             attachments = details.objects("attachments").map(NativeRecord.init)
             comments = details.objects("comments").map(NativeRecord.init)
         } catch {
-            store.noteConnectionFailure(error); task = baseline; newCheck = ""; serverReady = false
-            syncNotice = "Não foi possível carregar a versão do servidor. A edição está bloqueada até atualizar."
+            guard !NativeRequestError.isCancellation(error) else { return }
+            if store.noteConnectionFailure(error) { connectionLost() }
         }
     }
     private func pause(months: Int, resume: Bool, checkID: String = "") {

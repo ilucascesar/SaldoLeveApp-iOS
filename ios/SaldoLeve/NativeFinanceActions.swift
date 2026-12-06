@@ -70,7 +70,7 @@ struct NativeFinanceActionForm: View {
                     Text("O fechamento salva o retrato do mês e avança o mês em aberto. Os valores serão novamente conferidos pelo servidor.").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red); if finance.needsSync { Button("Sincronizar e conferir") { Task { await finance.refresh() } } } } }
-            }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            }.disabled(!finance.canWrite).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(finance.busy) }
                     ToolbarItem(placement: .confirmationAction) { Button(route.kind == "close" ? "Fechar mês" : "Salvar") { if ["close", "settle", "fixed"].contains(route.kind) { confirming = true } else { save() } }.disabled(!finance.canWrite || (route.kind == "close" && (!hasIncome || (data.active.integer("pendingCount") > 0 && !acceptPending)))) }
@@ -87,6 +87,7 @@ struct NativeFinanceActionForm: View {
                     end = NativeFinanceFormat.date((route.kind == "fixedAmount" || route.fields.text("endMonth").isEmpty ? data.month : route.fields.text("endMonth")) + "-01") ?? Date()
                 }
         }.interactiveDismissDisabled(finance.busy)
+            .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
     private func save() {
         Task { do {

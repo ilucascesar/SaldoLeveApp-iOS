@@ -135,10 +135,11 @@ struct NativeExpenseEditor: View {
                     }
                 }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
-            }.navigationTitle(original.text("id").isEmpty ? "Nova despesa" : "Editar despesa").navigationBarTitleDisplayMode(.inline)
+            }.disabled(!finance.canWrite).navigationTitle(original.text("id").isEmpty ? "Nova despesa" : "Editar despesa").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(finance.busy) }; ToolbarItem(placement: .confirmationAction) { Button("Salvar") { save() }.disabled(!finance.canWrite || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (shared && selected.isEmpty)) } }
                 .onAppear { name = original.text("name"); type = original.text("type").isEmpty ? "card" : original.text("type"); shared = original.flag("shared"); selected = Set(original["sharedWith"]?.array.map(\.string).filter { $0 != ownerID } ?? []); for user in original.objects("participants") { shares[user.text("id")] = NativeFinanceFormat.input(user.decimal("percent")) }; if shares.isEmpty { equalShares() } }
         }.interactiveDismissDisabled(finance.busy)
+            .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
     private func equalShares() {
         let base = 10000 / max(1, ids.count)
@@ -200,7 +201,7 @@ struct NativeTransactionEditor: View {
                 }
                 Section("Observação") { TextEditor(text: $note).frame(minHeight: 90).onChange(of: note) { note = String($0.prefix(1000)) } }
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
-            }.navigationTitle(editing ? "Editar lançamento" : type == "refund" ? "Novo estorno" : "Novo gasto").navigationBarTitleDisplayMode(.inline)
+            }.disabled(!finance.canWrite).navigationTitle(editing ? "Editar lançamento" : type == "refund" ? "Novo estorno" : "Novo gasto").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(finance.busy) }; ToolbarItem(placement: .confirmationAction) { Button("Salvar") { save() }.disabled(!finance.canWrite || expenseID.isEmpty || description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
                 .sheet(isPresented: $suggestions) { NativeSmartSuggestions(store: finance.parent, context: "transaction", text: description, excludeID: original.text("id")) { values in if let id = values["expenseId"]?.string { expenseID = id }; if let name = values["category"]?.string { category = name } } }
                 .onAppear {
@@ -211,6 +212,7 @@ struct NativeTransactionEditor: View {
                     hasEnd = !original.text("endMonth").isEmpty; end = NativeFinanceFormat.date(original.text("endMonth") + "-01") ?? day
                 }
         }.interactiveDismissDisabled(finance.busy)
+            .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }
     private func save() {
         Task { do {

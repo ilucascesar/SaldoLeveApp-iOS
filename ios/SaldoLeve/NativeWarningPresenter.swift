@@ -1,6 +1,16 @@
 import UIKit
 
 @MainActor enum NativeWarningPresenter {
+    static func activeController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        guard var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
+        while let presented = controller.presentedViewController {
+            guard !presented.isBeingDismissed else { return nil }
+            controller = presented
+        }
+        return controller
+    }
+
     static func decide(title: String, message: String, accept: String) async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
