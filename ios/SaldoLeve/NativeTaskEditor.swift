@@ -377,7 +377,7 @@ struct NativeTaskEditor: View {
         let checks = task.checks
         let legacyValues = checks.contains(where: task.usesManualPayment)
         let receipts = Dictionary(grouping: attachments.filter { nativeCurrentReceipt($0, task: task) }) { $0.fields.text("checkId") }
-        NativeTaskChecklist(checks: checks, money: legacyValues, receive: task.moneyMode == "receive", layout: detailLayout, taskID:task.id, collapsed: collapsedGroups, toggle: { id in
+        NativeTaskChecklist(checks: checks, money: legacyValues, receive: task.moneyMode == "receive", layout: detailLayout, taskID:task.id, frequency: task.fields.record("repeat").text("frequency"), collapsed: collapsedGroups, toggle: { id in
             withAnimation(.easeInOut(duration: 0.2)) { if collapsedGroups.contains(id) { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) } }
         }) { check, presentation in checkRow(check, presentation: presentation, receipts: receipts[check.id] ?? [], legacyValues: legacyValues) }
         if editable {

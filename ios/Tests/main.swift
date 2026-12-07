@@ -41,6 +41,23 @@ let captureKey = NativeTask.draft(categoryID: "1").fields.text("captureKey")
 check(captureKey.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil, "Native capture keys must match PHP idempotency contract")
 check(NativeDate.quarter(NativeDate.parse("2027-01-01T12:07:13Z")!) == NativeDate.parse("2027-01-01T12:15:00Z"), "Quarter-hour rounding")
 
+var checklistCalendar = Calendar(identifier: .gregorian)
+checklistCalendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+let monthChecks = [
+    NativeCheck(["id": .string("next-1"), "remindAt": .string("2027-01-08T12:00:00Z")]),
+    NativeCheck(["id": .string("this-1"), "remindAt": .string("2027-01-01T01:30:00Z")]),
+    NativeCheck(["id": .string("this-2"), "remindAt": .string("2026-12-10T12:00:00Z")]),
+    NativeCheck(["id": .string("next-2"), "remindAt": .string("2027-01-12T12:00:00Z"), "repeatMonthly": .bool(false)]),
+    NativeCheck(["id": .string("paid"), "remindAt": .string("2027-02-12T12:00:00Z"), "done": .bool(true)]),
+    NativeCheck(["id": .string("undated")])
+]
+let monthGroups = NativeChecklistMonth.pendingGroups(monthChecks, frequency: "monthly", calendar: checklistCalendar)
+check(monthGroups.map(\.id) == ["2026-12", "2027-01", "undated"], "Checklist groups by the displayed local month and year")
+check(monthGroups.map(\.ids) == [["this-1", "this-2"], ["next-1", "next-2"], ["undated"]], "Month grouping preserves manual order and leaves out completed rows")
+check(monthGroups[0].title == "Dezembro de 2026", "The separator displays a Brazilian month and year")
+check(NativeChecklistMonth.pendingGroups(Array(monthChecks.dropFirst()), frequency: "monthly", calendar: checklistCalendar).isEmpty, "One recurring month needs no automatic separators")
+check(NativeChecklistMonth.pendingGroups(monthChecks, frequency: "none", calendar: checklistCalendar).isEmpty, "Ordinary checklists keep their layout")
+
 var snapshot = NativeSnapshot()
 snapshot.configured = true
 snapshot.lists = [NativeCategory(["id": .string("1"), "name": .string("Casa"), "archived": .bool(false), "canEdit": .bool(true)])]

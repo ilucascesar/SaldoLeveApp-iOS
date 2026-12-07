@@ -369,7 +369,7 @@ struct NativeSimTask: View {
             let date = calendar.date(byAdding: .month, value: index, to: start) ?? start
             return .object(["id": .string("s\(index)"), "text": .string("Parcela \(index + 1)/8"), "done": .bool(index < 3), "remindAt": .string(NativeDate.iso(date)), "amountCents": .number(45000)])
         }
-        return NativeTask(["id": .string("sim"), "title": .string("Financiamento do carro"), "body": .string("Débito automático no dia 10."), "status": .string("todo"), "listId": .string(""), "moneyMode": .string("pay"), "checklist": .array(checks)])
+        return NativeTask(["id": .string("sim"), "title": .string("Financiamento do carro"), "body": .string("Débito automático no dia 10."), "status": .string("todo"), "listId": .string(""), "moneyMode": .string("pay"), "repeat": .object(["frequency": .string("monthly")]), "checklist": .array(checks)])
     }
     var body: some View {
         let current = task, checks = current.checks
@@ -384,7 +384,7 @@ struct NativeSimTask: View {
                     if !current.fields.text("body").isEmpty { Text(current.fields.text("body")).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2) }
                     if let pending = current.pendingAmount { NativeTaskPendingAmount(amount: pending) }
                 }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-                NativeTaskChecklist(checks: checks, money: legacyValues, receive: current.moneyMode == "receive", layout: layout.compactTemplate(), collapsed: layout.compactTemplate().taskDetailExpandDone ? [] : ["done"]) { check, presentation in
+                NativeTaskChecklist(checks: checks, money: legacyValues, receive: current.moneyMode == "receive", layout: layout.compactTemplate(), frequency: current.fields.record("repeat").text("frequency"), collapsed: layout.compactTemplate().taskDetailExpandDone ? [] : ["done"]) { check, presentation in
                     NativeInlineCheckRow(fields: .constant(check.fields), money: legacyValues, editable: true, presentation: presentation, hasNote:check.id == checks.first?.id, viewReceipts:check.id == checks.first?.id ? {} : nil, attach: {}, remove: {})
                 }
             }.listStyle(.plain).scrollContentBackground(.hidden).scrollDisabled(true)

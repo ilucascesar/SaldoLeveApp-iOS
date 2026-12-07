@@ -117,10 +117,10 @@ enum NativeTaskDetailLayout {
     static let icons = ["elegant": "sparkles.rectangle.stack", "cards": "rectangle.stack", "timeline": "point.topleft.down.curvedto.point.bottomright.up", "ledger": "tablecells", "minimal": "list.bullet"]
     static let groupingNames = ["status": "Pendentes e concluídas", "date": "Por mês", "none": "Sem grupos"]
 
-    static func groups(_ checks: [NativeCheck], grouping: String, calendar: Calendar = .current) -> [NativeTaskDetailGroup] {
+    static func groups(_ checks: [NativeCheck], grouping: String, pendingMonths: [NativeChecklistMonth], calendar: Calendar = .current) -> [NativeTaskDetailGroup] {
         switch grouping {
         case "status":
-            let pending = NativeTaskDetailGroup(id: "pending", title: "Pendentes", ids: checks.filter { !$0.done }.map(\.id))
+            let pending = NativeTaskDetailGroup(id: "pending", title: "Pendentes", ids: pendingMonths.isEmpty ? checks.filter { !$0.done }.map(\.id) : pendingMonths.flatMap(\.ids))
             let done = NativeTaskDetailGroup(id: "done", title: "Concluídas", ids: checks.filter(\.done).map(\.id), done: true)
             return [pending, done].filter { !$0.ids.isEmpty }
         case "date":
@@ -143,7 +143,8 @@ enum NativeTaskDetailLayout {
                 return NativeTaskDetailGroup(id: key, title: titles[key] ?? key, ids: ids, done: checks.filter { ids.contains($0.id) }.allSatisfy(\.done))
             }
         default:
-            return checks.isEmpty ? [] : [NativeTaskDetailGroup(id: "all", title: "Subtarefas", ids: checks.map(\.id))]
+            let ids = pendingMonths.isEmpty ? checks.map(\.id) : pendingMonths.flatMap(\.ids) + checks.filter(\.done).map(\.id)
+            return ids.isEmpty ? [] : [NativeTaskDetailGroup(id: "all", title: "Subtarefas", ids: ids)]
         }
     }
 }
@@ -193,29 +194,56 @@ struct NativeTaskChecklist<Row: View>: View {
     var receive = false
     let layout: NativeLayoutPreferences
     var taskID = ""
+    var frequency = "none"
     let collapsed: Set<String>
     var toggle: (String) -> Void = { _ in }
     let row: (NativeCheck, NativeCheckPresentation) -> Row
     var body: some View {
         let style = layout.taskDetailLayout
-        let groups = NativeTaskDetailLayout.groups(checks, grouping: layout.taskDetailGrouping)
+        let months = NativeChecklistMonth.pendingGroups(checks, frequency: frequency)
+        let groups = NativeTaskDetailLayout.groups(checks, grouping: layout.taskDetailGrouping, pendingMonths: months)
         let numbers = Dictionary(uniqueKeysWithValues: checks.enumerated().map { ($0.element.id, $0.offset + 1) })
         let done = checks.filter(\.done).count
+        let titles = dividerTitles(months)
         ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
             Section {
                 if !collapsed.contains(group.id) {
                     ForEach(Array(group.ids.enumerated()), id: \.element) { offset, id in
                         if let check = checks.first(where: { $0.id == id }) {
+                            if let title = titles[id] { NativeChecklistMonthDivider(title: title) }
                             let individual = layout.forCheck(check,taskID:taskID)
-                            let presentation = NativeCheckPresentation(style: individual.taskDetailLayout, state: NativeCheckState.of(check), days: NativeCheckState.days(check), number: individual.taskDetailNumbers || individual.taskDetailLayout == "ledger" ? numbers[id] : nil, first: offset == 0, last: offset == group.ids.count - 1, stripe: offset % 2 == 1, metadata: individual.taskDetailMetadata, amounts: individual.taskDetailAmounts, pills: individual.taskDetailPills, compact: individual.taskDetailDensity == "compact", textScale:individual.textScale, receive: receive)
+                            let next = group.ids.indices.contains(offset + 1) ? group.ids[offset + 1] : nil
+                            let presentation = NativeCheckPresentation(style: individual.taskDetailLayout, state: NativeCheckState.of(check), days: NativeCheckState.days(check), number: individual.taskDetailNumbers || individual.taskDetailLayout == "ledger" ? numbers[id] : nil, first: offset == 0 || titles[id] != nil, last: next == nil || next.flatMap { titles[$0] } != nil, stripe: offset % 2 == 1, metadata: individual.taskDetailMetadata, amounts: individual.taskDetailAmounts, pills: individual.taskDetailPills, compact: individual.taskDetailDensity == "compact", textScale:individual.textScale, receive: receive)
                             row(check, presentation).modifier(NativeTaskDetailRowChrome(presentation: presentation))
                         }
                     }
                 }
             } header: {
-                NativeTaskDetailGroupHeader(group: group, collapsed: collapsed.contains(group.id), progress: layout.taskDetailProgress && groupIndex == 0 && checks.count > 1 ? (done, checks.count) : nil, columns: style == "ledger" && !collapsed.contains(group.id), money: money) { toggle(group.id) }
+                NativeTaskDetailGroupHeader(group: group, collapsed: collapsed.contains(group.id), progress: layout.taskDetailProgress && groupIndex == 0 && checks.count > 1 ? (done, checks.count) : nil, columns: style == "ledger" && !collapsed.contains(group.id), money: money, monthLine: layout.taskDetailGrouping == "date" && months.contains { $0.id == group.id }) { toggle(group.id) }
             }
         }
+    }
+
+    private func dividerTitles(_ months: [NativeChecklistMonth]) -> [String: String] {
+        guard !months.isEmpty, layout.taskDetailGrouping != "date" else { return [:] }
+        var titles = Dictionary(uniqueKeysWithValues: months.compactMap { month in month.ids.first.map { ($0, month.title) } })
+        if layout.taskDetailGrouping == "none", let firstDone = checks.first(where: \.done) {
+            titles[firstDone.id] = "Concluídas"
+        }
+        return titles
+    }
+}
+
+private struct NativeChecklistMonthDivider: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1).accessibilityHidden(true)
+        }
+        .accessibilityAddTraits(.isHeader)
+        .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 3, trailing: 14))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
 
@@ -237,6 +265,7 @@ struct NativeTaskDetailGroupHeader: View {
     var progress: (Int, Int)? = nil
     var columns = false
     var money = false
+    var monthLine = false
     var toggle: () -> Void = {}
     var body: some View {
         VStack(spacing: 6) {
@@ -245,7 +274,8 @@ struct NativeTaskDetailGroupHeader: View {
                     Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     Text(group.title).font(.system(size: 13, weight: .semibold))
                     Text("\(group.ids.count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 1).background(Color.secondary.opacity(0.12), in: Capsule())
-                    Spacer(minLength: 6)
+                    if monthLine { Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1).accessibilityHidden(true) }
+                    else { Spacer(minLength: 6) }
                     if let progress {
                         Capsule().fill(nativeBlue.opacity(0.14)).frame(width: 46, height: 5)
                             .overlay(alignment: .leading) { Capsule().fill(nativeBlue).frame(width: 46 * CGFloat(progress.1 == 0 ? 0 : Double(progress.0) / Double(progress.1)), height: 5) }

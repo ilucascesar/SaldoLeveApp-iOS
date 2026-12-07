@@ -200,6 +200,40 @@ struct NativeCheck: Identifiable, Equatable {
     var date: Date? { NativeDate.parse(fields.text("remindAt")) }
     var paused: Bool { NativeDate.parse(fields.text("pausedUntil")).map { $0 > Date() } ?? false }
 }
+
+struct NativeChecklistMonth: Equatable {
+    let id: String
+    let title: String
+    let ids: [String]
+
+    static func pendingGroups(_ checks: [NativeCheck], frequency: String, calendar: Calendar = .current) -> [Self] {
+        guard !frequency.isEmpty, frequency != "none" else { return [] }
+        var recurringMonths: Set<String> = []
+        var months: [String: (date: Date, ids: [String])] = [:]
+        var undated: [String] = []
+        for check in checks where !check.done {
+            guard let date = check.date else { undated.append(check.id); continue }
+            let parts = calendar.dateComponents([.year, .month], from: date)
+            let key = String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+            if check.fields["repeatMonthly"] != .bool(false) { recurringMonths.insert(key) }
+            months[key, default: (date, [])].ids.append(check.id)
+        }
+        guard recurringMonths.count > 1 else { return [] }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "LLLL 'de' yyyy"
+        var groups = months.sorted { $0.key < $1.key }.map { key, month in
+            let label = formatter.string(from: month.date)
+            return Self(id: key, title: label.prefix(1).uppercased() + String(label.dropFirst()), ids: month.ids)
+        }
+        if !undated.isEmpty { groups.append(Self(id: "undated", title: "Sem data", ids: undated)) }
+        return groups
+    }
+}
+
 struct NativeCategory: Codable, Identifiable, Equatable {
     var fields: JSONObject
     init(from decoder: Decoder) throws { fields = try JSONObject(from: decoder) }
