@@ -14,11 +14,15 @@ struct NativeRootView: View {
     @State private var wasInBackground = false
     @State private var whatsNew = false
     @State private var checkedRelease = ""
+    @State private var visitedAccount: String?
     @State private var connectionAlert: UIAlertController?
     @State private var retryingConnection = false
     @State private var dismissedWithoutCache = false
     @AppStorage("nativeAppearance") private var appearance = "system"
     private var active: Bool { scenePhase == .active }
+    private var visitAccount: String? {
+        active && !store.locked && !store.starting && !store.isPreview && store.serverReady ? store.user?.id : nil
+    }
     private var showConnectionAlert: Bool {
         active && !store.starting && !store.locked && store.connectionProblem && !store.offlineAccepted
             && !retryingConnection && !dismissedWithoutCache
@@ -42,6 +46,10 @@ struct NativeRootView: View {
         .animation(.easeInOut(duration: 0.2), value: store.undoNotice?.id)
         .sheet(isPresented: $whatsNew) { NavigationStack { NativeWhatsNewView(store: store) } }
         .task(id: releaseCheckKey) { await checkRelease() }
+        .task(id: visitAccount) {
+            guard let account = visitAccount, visitedAccount != account else { return }
+            if await store.api.recordAccountVisit(), !Task.isCancelled { visitedAccount = account }
+        }
         .task(id: showConnectionAlert) { await presentConnectionAlert() }
         .onChange(of: store.connectionProblem) { if !$0 { dismissedWithoutCache = false } }
         .overlay {
@@ -74,11 +82,14 @@ struct NativeRootView: View {
         .onChange(of: store.starting) { _ in openWidgetDestination(); runQuickAction() }
         .onChange(of: store.refreshing) { _ in openWidgetDestination() }
         .onChange(of: store.locked) { _ in openWidgetDestination(); runQuickAction() }
-        .onChange(of: store.user?.id) { _ in openWidgetDestination() }
+        .onChange(of: store.user?.id) { id in
+            if id == nil { visitedAccount = nil }
+            openWidgetDestination()
+        }
         .onChange(of: store.section) { section in if section != .tasks { store.relockTasks() } }
         .onChange(of: quickActions.pending) { _ in runQuickAction() }
         .onChange(of: scenePhase) { phase in
-            if phase == .background { wasInBackground = true; store.relockTasks(); NativeBackgroundRefresh.schedule() }
+            if phase == .background { wasInBackground = true; visitedAccount = nil; store.relockTasks(); NativeBackgroundRefresh.schedule() }
             if phase != .active { store.persist() }
             if phase == .background && UserDefaults.standard.bool(forKey: "nativeBiometrics") { store.locked = store.user != nil }
             if phase == .active {

@@ -29,6 +29,9 @@ struct NativeUserAdministration: View {
                             Text(user.fields.text("name")).font(.headline)
                             Text(user.fields.text("login")).font(.caption).foregroundStyle(.secondary)
                             Text(!user.fields.flag("active") ? "Inativo" : user.fields.flag("mustChangePassword") ? "Troca de senha no primeiro acesso" : "Ativo").font(.caption).foregroundStyle(.secondary)
+                            let lastAccess = user.fields.text("lastAccess")
+                            Text(lastAccess.isEmpty ? "Sem acesso registrado" : "Último acesso · " + lastAccess)
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

@@ -168,6 +168,10 @@ final class NativeAPI {
             return try await decode(type, file: "api.php", query: query.merging(["api": action]) { _, new in new })
         }
     }
+    func recordAccountVisit() async -> Bool {
+        let result = try? await decode(JSONObject.self, file: "api.php", query: ["api": "account_visit"], body: [:])
+        return result?.flag("recorded") == true
+    }
     func devices() async throws -> JSONObject {
         _ = try await restore()
         return try await decode(JSONObject.self, file: "mobile-auth.php", query: ["action": "devices"])
