@@ -1,10 +1,22 @@
 import SwiftUI
 
 struct NativeHistoryView: View {
+    private enum Tab: String {
+        case payments = "Pagamentos", changes = "Alterações"
+    }
+    private struct Group: Identifiable {
+        let id: String
+        let records: [NativeRecord]
+    }
+
     @ObservedObject var store: NativeStore
     let taskID: String
     @Environment(\.dismiss) private var dismiss
+    @State private var tab: Tab = .payments
+    @State private var loadedTab: Tab?
+    @State private var request = UUID()
     @State private var records: [NativeRecord] = []
+    @State private var titles: JSONObject = [:]
     @State private var taskRevision = 0
     @State private var offset = 0
     @State private var more = false
@@ -16,44 +28,40 @@ struct NativeHistoryView: View {
     @State private var editing: NativeRecord?
     @State private var deleting: NativeRecord?
     @State private var receipt: NativeReceiptTarget?
+
+    private var groups: [Group] {
+        let grouped = Dictionary(grouping: records) { $0.fields.text("checkId") }
+        var seen: Set<String> = []
+        let keys = records.map { $0.fields.text("checkId") }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return ([""] + keys).compactMap { key in grouped[key].map { Group(id: key, records: $0) } }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if records.isEmpty && !loading { Text("Nenhum pagamento ou conclusão registrado.").foregroundStyle(.secondary) }
-                ForEach(records) { record in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(record.fields.text("title")).font(.headline)
-                        if let paid = NativeDate.parse(record.fields.text("paidAt")) { Text(paid.formatted(date: .abbreviated, time: .shortened)).font(.subheadline) }
-                        if record.fields["amountCents"]?.number != nil { Text(NativeDate.money(record.fields["amountCents"]?.number)).font(.subheadline.bold()) }
-                        if !record.fields.text("actor").isEmpty { Text(record.fields.text("actor")).font(.caption).foregroundStyle(.secondary) }
-                        if !record.fields.text("notes").isEmpty { Text(record.fields.text("notes")).font(.subheadline).foregroundStyle(.secondary) }
-                        ForEach(record.fields.objects("files").map(NativeRecord.init)) { file in
-                            Button { Task {
-                                do { shared = NativeSharedFile(url: try await store.api.download(id: file.id, name: file.fields.text("name"))) }
-                                catch { self.error = error.localizedDescription }
-                            } } label: { Label(file.fields.text("name"), systemImage: "paperclip") }
+                Picker("Tipo de histórico", selection: $tab) {
+                    Text(Tab.payments.rawValue).tag(Tab.payments)
+                    Text(Tab.changes.rawValue).tag(Tab.changes)
+                }.pickerStyle(.segmented)
+                if loadedTab == tab {
+                    if records.isEmpty && !loading {
+                        Text(tab == .payments ? "Nenhum pagamento registrado." : "Nenhuma alteração registrada.").foregroundStyle(.secondary)
+                    }
+                    ForEach(groups) { group in
+                        Section(group.id.isEmpty ? "Tarefa principal" : (titles[group.id]?.string ?? group.records.first?.fields.text("title") ?? "")) {
+                            ForEach(group.records) { record in
+                                if tab == .payments { paymentRow(record) }
+                                else { NativeChangeHistoryRow(record: record) }
+                            }
                         }
-                        if editable && store.canWrite {
-                            Button("Adicionar comprovante neste pagamento") { Task {
-                                do {
-                                    let details = try await store.taskDetails(taskID)
-                                    receipt = NativeReceiptTarget(task: NativeTask(details.record("item")), checkID: record.fields.text("checkId"), paymentID: record.id, historicalTitle: record.fields.text("title"))
-                                } catch { self.error = error.localizedDescription }
-                            } }.font(.caption)
-                            HStack {
-                                Button("Editar registro") { editing = record }
-                                Spacer()
-                                Button("Excluir registro", role: .destructive) { deleting = record }
-                            }.font(.caption)
-                            Button("Desfazer pagamento / conclusão") { undo = record }.font(.caption).foregroundStyle(.orange)
-                        }
-                    }.padding(.vertical, 8)
+                    }
+                    if more && !loading { Button("Carregar mais") { Task { await load(reset: false) } } }
                 }
-                if loading { ProgressView() }
-                else if more { Button("Carregar mais") { Task { await load(reset: false) } } }
+                if loading || loadedTab != tab && error == nil { ProgressView() }
             }.navigationTitle("Histórico").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Fechar") { dismiss() } }
-                .task { await load(reset: true) }
+                .task(id: tab) { await load(reset: true) }
+                .refreshable { await load(reset: true) }
                 .sheet(item: $shared) { NativeShareSheet(items: [$0.url]) }
                 .sheet(item: $receipt, onDismiss: { Task { await load(reset: true) } }) { NativeTaskReceipts(store: store, target: $0) }
                 .sheet(item: $editing, onDismiss: { Task { await load(reset: true) } }) { NativePaymentEditor(store: store, record: $0) }
@@ -76,17 +84,73 @@ struct NativeHistoryView: View {
                 } message: { Text("O servidor verificará os ciclos e as alterações posteriores antes de reabrir a pendência.") }
         }
     }
+
+    private func paymentRow(_ record: NativeRecord) -> some View {
+        let fields = record.fields
+        let reversed = fields.text("event") == "undo"
+        let recordedAt = fields.text("recordedAt")
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(reversed ? "Pagamento desmarcado" : "Pago").font(.headline)
+            if let date = NativeDate.parse(recordedAt.isEmpty ? fields.text("paidAt") : recordedAt) {
+                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline)
+            }
+            if !reversed, recordedAt != fields.text("paidAt"), let paid = NativeDate.parse(fields.text("paidAt")) {
+                Text("Pago em \(paid.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+            }
+            if let due = NativeDate.parse(fields.text("dueAt")) {
+                Text("Vencimento \(due.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+            }
+            Text(fields.text("title")).font(.subheadline)
+            if record.fields["amountCents"]?.number != nil { Text(NativeDate.money(record.fields["amountCents"]?.number)).font(.subheadline.bold()) }
+            if !record.fields.text("actor").isEmpty { Text(record.fields.text("actor")).font(.caption).foregroundStyle(.secondary) }
+            if !record.fields.text("notes").isEmpty { Text(record.fields.text("notes")).font(.subheadline).foregroundStyle(.secondary) }
+            ForEach(record.fields.objects("files").map(NativeRecord.init)) { file in
+                Button { Task {
+                    do { shared = NativeSharedFile(url: try await store.api.download(id: file.id, name: file.fields.text("name"))) }
+                    catch { self.error = error.localizedDescription }
+                } } label: { Label(file.fields.text("name"), systemImage: "paperclip") }
+            }
+            if editable && (fields["canModify"]?.bool ?? true) && store.canWrite {
+                Button("Adicionar comprovante neste pagamento") { Task {
+                    do {
+                        let details = try await store.taskDetails(taskID)
+                        receipt = NativeReceiptTarget(task: NativeTask(details.record("item")), checkID: record.fields.text("checkId"), paymentID: record.id, historicalTitle: record.fields.text("title"))
+                    } catch { self.error = error.localizedDescription }
+                } }.font(.caption)
+                HStack {
+                    Button("Editar registro") { editing = record }
+                    Spacer()
+                    Button("Excluir registro", role: .destructive) { deleting = record }
+                }.font(.caption)
+                Button("Desfazer pagamento / conclusão") { undo = record }.font(.caption).foregroundStyle(.orange)
+            }
+        }.padding(.vertical, 8).buttonStyle(.borderless)
+    }
     private func load(reset: Bool) async {
-        guard !loading else { return }
+        guard reset || !loading else { return }
         if store.offline { error = "Conecte e sincronize para consultar o histórico."; return }
-        loading = true; defer { loading = false }
+        let selected = tab
+        let token = UUID()
+        request = token
+        loading = true
+        error = nil
+        defer { if request == token { loading = false } }
         do {
-            let data = try await store.api.get(JSONObject.self, action: "org_history", query: ["id": taskID, "offset": String(reset ? 0 : offset)])
+            var query = ["id": taskID, "offset": String(reset ? 0 : offset)]
+            if selected == .payments { query["includeReversals"] = "1" }
+            let data = try await store.api.get(JSONObject.self, action: selected == .payments ? "org_history" : "org_changes_history", query: query)
+            guard request == token, selected == tab, !Task.isCancelled else { return }
             if reset { records = [] }
             records += data.objects("entries").map(NativeRecord.init)
+            titles = data.record("checkTitles")
+            loadedTab = selected
             more = data.flag("hasMore"); offset = data.integer("nextOffset")
             taskRevision = data.integer("taskRevision"); editable = data.flag("canEdit")
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard request == token, selected == tab, !Task.isCancelled else { return }
+            if loadedTab != selected { records = []; more = false; loadedTab = selected }
+            self.error = error.localizedDescription
+        }
     }
 }
 
@@ -142,54 +206,63 @@ struct NativeGlobalHistoryView: View {
         } catch { if !Task.isCancelled && key == requestKey { failure = error.localizedDescription; loading = false } }
     }
 }
-// Histórico de edições de uma tarefa (o que mudou e quando), a partir de snapshot.activity.
-enum NativeEditHistoryFormat {
-    static func value(_ field: String, _ raw: JSONValue?) -> String {
-        guard let raw, raw != .null else { return "—" }
-        switch field {
-        case "Data":
-            if case .string(let s) = raw, let date = NativeDate.parse(s) { return date.formatted(date: .abbreviated, time: .omitted) }
-            return "—"
-        case "Valor":
-            if case .number(let n) = raw { return NativeDate.money(n) }
-            return "—"
-        default:
-            if case .string(let s) = raw, !s.isEmpty { return s }
-            return "—"
+private struct NativeChangeHistoryRow: View {
+    let record: NativeRecord
+
+    private var label: String {
+        switch record.fields.text("event") {
+        case "added": "Adicionada"
+        case "removed": "Subtarefa excluída"
+        case "payment_removed": "Registro de pagamento excluído"
+        default: "Editada"
         }
     }
-}
-struct NativeEditHistoryView: View {
-    @ObservedObject var store: NativeStore
-    let itemId: String
-    @Environment(\.dismiss) private var dismiss
-    private var events: [JSONObject] {
-        store.snapshot.activity
-            .filter { $0.text("itemId") == itemId && ["updated", "created"].contains($0.text("action")) }
-            .sorted { (NativeDate.parse($0.text("at")) ?? .distantPast) > (NativeDate.parse($1.text("at")) ?? .distantPast) }
-    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if events.isEmpty { Text("Sem edições registradas ainda.").foregroundStyle(.secondary) }
-                ForEach(events.indices, id: \.self) { index in
-                    let event = events[index]
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.text("action") == "created" ? "Tarefa criada" : "Editada").font(.subheadline.weight(.semibold))
-                        Text(event.text("actor") + " · " + (NativeDate.parse(event.text("at")).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? ""))
-                            .font(.caption).foregroundStyle(.secondary)
-                        ForEach(event.objects("changes").indices, id: \.self) { changeIndex in
-                            let change = event.objects("changes")[changeIndex]
-                            Text("\(change.text("field")): \(NativeEditHistoryFormat.value(change.text("field"), change["from"])) → \(NativeEditHistoryFormat.value(change.text("field"), change["to"]))")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }.padding(.vertical, 4)
+        let fields = record.fields
+        let changes = fields.objects("changes")
+        let date = NativeDate.parse(fields.text("at"))?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.headline)
+            Text([date, fields.text("actor")].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(changes.indices, id: \.self) { index in
+                let change = changes[index]
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(change.text("field")).font(.subheadline.weight(.semibold))
+                    HStack(alignment: .top, spacing: 8) {
+                        comparison("Antes", value: value(change, key: "from"))
+                        comparison("Depois", value: value(change, key: "to"))
+                    }
                 }
-            }.navigationTitle("Histórico de edições").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Fechar") { dismiss() } }
+            }
+        }.padding(.vertical, 6)
+    }
+
+    private func comparison(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func value(_ change: JSONObject, key: String) -> String {
+        guard let raw = change[key], raw != .null else { return "—" }
+        let field = change.text("field")
+        let kind = change.text("kind")
+        if kind == "date" || field == "Data" {
+            return NativeDate.parse(raw.string)?.formatted(date: .abbreviated, time: .shortened) ?? "—"
         }
+        if kind == "money" || field == "Valor", let amount = raw.number { return NativeDate.money(amount) }
+        if kind == "bool" { return raw.bool ? "Sim" : "Não" }
+        if kind == "mode" || field == "Tipo financeiro" {
+            return ["normal": "Normal", "pay": "A pagar", "receive": "A receber"][raw.string] ?? raw.string
+        }
+        return raw.string.isEmpty ? "—" : raw.string
     }
 }
+
 struct NativePaymentEditor: View {
     @ObservedObject var store: NativeStore
     let record: NativeRecord
