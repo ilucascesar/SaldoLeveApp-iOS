@@ -148,6 +148,7 @@ struct NativeTask: Codable, Identifiable, Equatable {
         ].joined(separator: "\n\n")
     }
     var isDone: Bool { status == "done" }
+    var isNote: Bool { fields.text("kind") == "note" }
     var isActive: Bool { ["todo", "doing"].contains(status) }
     var paused: Bool { NativeDate.parse(fields.text("pausedUntil")).map { $0 > Date() } ?? false }
     var dates: [Date] {
@@ -164,6 +165,15 @@ struct NativeTask: Codable, Identifiable, Equatable {
         isMoney && check.textAmount == nil && (check.fields["amountCents"]?.number != nil || check.fields.flag("variableAmount"))
     }
     var completionLabel: String { isMoney ? (moneyMode == "receive" ? "Recebido" : "Pago") : "Concluir" }
+    func noteDraft(pendingLine: String) -> NativeTask {
+        var note = Self.draft(categoryID: categoryID)
+        note.fields["kind"] = .string("note")
+        note.fields["captureKey"] = fields["captureKey"]
+        note.fields["title"] = fields["title"]
+        let lines = (checks.map(\.title) + [pendingLine]).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        note.fields["body"] = .string(([fields.text("body")] + lines).filter { !$0.isEmpty }.joined(separator: "\n"))
+        return note
+    }
     static func draft(categoryID: String) -> NativeTask {
         NativeTask(["listId": .string(categoryID), "title": .string(""), "body": .string(""), "status": .string("todo"),
                     "timezone": .string(TimeZone.current.identifier), "moneyMode": .string("normal"), "checklist": .array([]),
@@ -274,16 +284,16 @@ struct NativeSnapshot: Codable, Equatable {
 }
 enum TaskScope: String, CaseIterable, Identifiable {
     static let fixedDrawerScopes: [Self] = [.all, .today, .overdue]
-    static let additionalDrawerScopes: [Self] = [.tomorrow, .upcoming, .done, .archived, .trash, .assigned]
-    case all = "Tudo", today = "Hoje", tomorrow = "Amanhã", upcoming = "Próximos 7 dias", overdue = "Atrasadas", assigned = "Atribuídas a mim", done = "Concluídas", archived = "Arquivo", trash = "Lixeira"
+    static let additionalDrawerScopes: [Self] = [.tomorrow, .upcoming, .done, .archived, .trash, .assigned, .notes]
+    case all = "Tudo", today = "Hoje", tomorrow = "Amanhã", upcoming = "Próximos 7 dias", overdue = "Atrasadas", assigned = "Atribuídas a mim", done = "Concluídas", archived = "Arquivo", trash = "Lixeira", notes = "Notas"
     var id: String { rawValue }
     var key: String { switch self {
         case .all: return "all"; case .today: return "today"; case .tomorrow: return "tomorrow"; case .upcoming: return "next"
-        case .overdue: return "overdue"; case .assigned: return "assigned"; case .done: return "done"; case .archived: return "archived"; case .trash: return "trash"
+        case .overdue: return "overdue"; case .assigned: return "assigned"; case .done: return "done"; case .archived: return "archived"; case .trash: return "trash"; case .notes: return "notes"
     } }
     var icon: String { switch self {
         case .all: return "tray"; case .today: return "sun.max"; case .tomorrow: return "sunrise"; case .upcoming: return "calendar"
-        case .overdue: return "exclamationmark.circle"; case .assigned: return "person"; case .done: return "checkmark.circle"; case .archived: return "archivebox"; case .trash: return "trash"
+        case .overdue: return "exclamationmark.circle"; case .assigned: return "person"; case .done: return "checkmark.circle"; case .archived: return "archivebox"; case .trash: return "trash"; case .notes: return "note.text"
     } }
     init(key: String) { self = Self.allCases.first { $0.key == key } ?? .all }
     func matches(_ task: NativeTask, day: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -291,7 +301,10 @@ enum TaskScope: String, CaseIterable, Identifiable {
         if self == .archived { return task.status == "archived" }
         if self == .done { return task.isDone }
         guard task.isActive else { return false }
-        if self == .all || self == .assigned { return true }
+        if self == .all { return true }
+        if self == .notes { return task.isNote }
+        if task.isNote { return false }
+        if self == .assigned { return true }
         guard let date = task.listDate else { return false }
         if self == .overdue { return task.isOverdue(now: day, calendar: calendar) }
         if self == .today { return calendar.isDate(date, inSameDayAs: day) }

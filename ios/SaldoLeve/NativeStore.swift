@@ -560,6 +560,7 @@ final class NativeStore: ObservableObject {
         return canonical
     }
     func complete(_ task: NativeTask) async {
+        guard !task.isNote else { return }
         guard canEdit(task) else { openedTask = task; return }
         if !task.isDone, let next = task.nextPendingCheck, task.usesManualPayment(next) {
             paymentTaskID = task.id; openedTask = task; return

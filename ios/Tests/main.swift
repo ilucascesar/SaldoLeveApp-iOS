@@ -6,8 +6,14 @@ func check(_ condition: @autoclosure () -> Bool, _ description: String) {
 
 let address = SiteAddress("https://tools.ilucas.com.br/SaldoLeveApp/sistema.php")!
 check(TaskScope.fixedDrawerScopes == [.all, .today, .overdue], "Only Everything, Today and Overdue stay fixed in the drawer")
-check(TaskScope.additionalDrawerScopes == [.tomorrow, .upcoming, .done, .archived, .trash, .assigned], "All other task scopes stay in More filters in the requested order")
+check(TaskScope.additionalDrawerScopes == [.tomorrow, .upcoming, .done, .archived, .trash, .assigned, .notes], "All other task scopes stay in More filters in the requested order")
 check(Set((TaskScope.fixedDrawerScopes + TaskScope.additionalDrawerScopes).map(\.key)).count == TaskScope.allCases.count, "Drawer scopes must cover every filter without duplicates")
+let noteDraft = NativeTask(["title": .string("Apartamento 401"), "listId": .string("1"), "body": .string("  0012\n\nTexto  "), "dueAt": .string("2027-01-10T12:00:00Z"),
+    "checklist": .array([.object(["id": .string("one"), "text": .string("123,00")])])]).noteDraft(pendingLine: "última linha")
+check(noteDraft.isNote && noteDraft.checks.isEmpty && noteDraft.listDate == nil
+    && noteDraft.fields.text("body") == "  0012\n\nTexto  \n123,00\núltima linha", "Notes preserve literal text and numbers when switching a new draft")
+check(TaskScope.all.matches(noteDraft) && TaskScope.notes.matches(noteDraft) && !TaskScope.today.matches(noteDraft)
+    && NativeTaskIndex.dates(noteDraft).isEmpty, "Notes stay out of agenda and date filters")
 check(address.contains(URL(string: "https://tools.ilucas.com.br/SaldoLeveApp/login.php")!), "Login shares the configured HTTPS origin")
 check(address.contains(URL(string: "https://tools.ilucas.com.br:443/SaldoLeveApp/api.php?api=export")!), "Default HTTPS port")
 check(address.contains(URL(string: "https://TOOLS.ILUCAS.COM.BR/SaldoLeveApp/nova_senha.php")!), "Host case")

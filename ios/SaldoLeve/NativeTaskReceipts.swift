@@ -97,7 +97,7 @@ struct NativeTaskReceipts: View {
                         else if !status.isEmpty { Label(status, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
                         if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
                     }
-                    if !target.viewOnly && !target.quickAttach {
+                    if !target.task.isNote && !target.viewOnly && !target.quickAttach {
                         Text(target.paymentID == nil ? "O comprovante será vinculado a este item. O anexo é opcional." : "Este comprovante ficará no pagamento escolhido do histórico, preservando o mês original. O anexo é opcional.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -105,14 +105,14 @@ struct NativeTaskReceipts: View {
                 Section {
                     PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .images, preferredItemEncoding: .current) { Label("Escolher fotos", systemImage: "photo.on.rectangle") }
                     Button { importing = true } label: { Label("Escolher PDFs ou arquivos", systemImage: "folder") }
-                    Button { pasteReceipt() } label: { Label("Colar comprovante", systemImage: "doc.on.clipboard") }
+                    Button { pasteReceipt() } label: { Label(target.task.isNote ? "Colar imagem" : "Colar comprovante", systemImage: "doc.on.clipboard") }
                     if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label("Tirar foto", systemImage: "camera") } }
                 } footer: { if target.quickAttach { Text("Você pode escolher vários arquivos de uma vez. O mesmo comprovante também pode ser anexado em outra parcela.") } }.disabled(!editable)
                 }
                 if !target.quickAttach {
-                Section("Comprovantes deste item") {
+                Section(target.task.isNote ? "Anexos da nota" : "Comprovantes deste item") {
                     if loading { ProgressView("Carregando…") }
-                    else if files.isEmpty { Text("Nenhum comprovante anexado.").foregroundStyle(.secondary) }
+                    else if files.isEmpty { Text(target.task.isNote ? "Nenhum arquivo anexado." : "Nenhum comprovante anexado.").foregroundStyle(.secondary) }
                     ForEach(files) { file in
                         Button { Task { do { preview = try await store.api.download(id: file.id, name: file.fields.text("name")) } catch { issue = error.localizedDescription } } } label: {
                             HStack(spacing: 10) {
@@ -129,10 +129,10 @@ struct NativeTaskReceipts: View {
                     if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
                 }
                 if !target.viewOnly && !target.quickAttach {
-                    Section { Text("Arquivos e PDFs podem ter até 2 MB. Imagens maiores são reduzidas. Os comprovantes ficam criptografados no servidor.").font(.footnote).foregroundStyle(.secondary) }
+                    Section { Text("Arquivos e PDFs podem ter até 2 MB. Imagens maiores são reduzidas. Os anexos ficam criptografados no servidor.").font(.footnote).foregroundStyle(.secondary) }
                 }
             }.buttonStyle(.borderless)
-                .navigationTitle(target.quickAttach ? "Anexar comprovante" : "Comprovantes").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(target.task.isNote ? "Anexos" : target.quickAttach ? "Anexar comprovante" : "Comprovantes").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button(target.quickAttach ? "Cancelar" : "Fechar") { dismiss() }.disabled(working) }
                 .interactiveDismissDisabled(working)
                 .task { if !target.quickAttach { await load() } }

@@ -101,14 +101,23 @@ struct NativeTaskEditor: View {
     private var editor: some View {
         NavigationStack {
             synchronizedList
-            .navigationTitle(task.id.isEmpty ? "Adicionar tarefa" : store.category(task)).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(task.isNote ? (task.id.isEmpty ? "Nova nota" : "Nota") : (task.id.isEmpty ? "Adicionar tarefa" : store.category(task))).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { close() }.disabled(saving || loading) }
-                ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty ? "Adicionar" : "Salvar") { save() }.bold().disabled(saving || loading || store.working || task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }
+                ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty && !task.isNote ? "Adicionar" : "Salvar") { save() }.bold().disabled(saving || loading || store.working || (task.isNote ? !noteHasText && task.id.isEmpty : task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) } }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled(task.id.isEmpty || saving || loading).accessibilityLabel("Anexos e comprovantes")
+                    Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled((task.id.isEmpty && (!task.isNote || !editable)) || saving || loading).accessibilityLabel(task.isNote ? "Anexos da nota" : "Anexos e comprovantes")
                     Button { history = true } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 38, height: 40) }.disabled(task.id.isEmpty || saving || loading).accessibilityLabel("Histórico")
                     Menu {
+                        if task.isNote {
+                            if !task.id.isEmpty {
+                                ShareLink(item: [task.title, task.fields.text("body")].joined(separator: "\n\n")) { Label("Compartilhar texto", systemImage: "square.and.arrow.up") }
+                                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: {
+                                    Label(task.status == "archived" ? "Desarquivar nota" : "Arquivar nota", systemImage: "archivebox")
+                                }.disabled(!editable)
+                                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(!editable)
+                            }
+                        } else {
                         Button { Task { if editable { addCheck(); autosave?.cancel(); guard newCheck.isEmpty, await commit(closing:false) else { return } }; appearanceOptions = true } } label: { Label("Layout das subtarefas",systemImage:"slider.horizontal.3") }
                         Button { exportChecklist(share: false) } label: { Label("Copiar lista de subtarefas", systemImage: "doc.on.doc") }
                         Button { exportChecklist(share: true) } label: { Label("Compartilhar lista de subtarefas", systemImage: "square.and.arrow.up") }
@@ -129,8 +138,9 @@ struct NativeTaskEditor: View {
                                 Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
                             }
                         }.disabled(!editable || loading || closing)
+                        }
                     } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 40) }
-                        .accessibilityLabel("Opções da lista de subtarefas").disabled(loading || saving)
+                        .accessibilityLabel(task.isNote ? "Mais opções da nota" : "Opções da lista de subtarefas").disabled(loading || saving)
                     Spacer()
                     if let status = syncStatusText { Text(status).font(.system(size: 11)).foregroundStyle(.secondary) }
                 }
@@ -138,7 +148,7 @@ struct NativeTaskEditor: View {
             .sheet(isPresented: $installmentGenerator) { NativeInstallmentGenerator(task: $task) }
             .sheet(item: $installmentSelection) { selection in NativeInstallmentPayment(task: Binding(get: { task }, set: replaceTask), initialCheckID: selection.checkID, commit: { autosave?.cancel(); return await commit(closing: false) }) }
             .sheet(item: $receiptTarget) { target in
-                NativeTaskReceipts(store: store, target: target, onFilesChanged: { attachments = $0 }, onAttached: { flash("Comprovante anexado") })
+                NativeTaskReceipts(store: store, target: target, onFilesChanged: { attachments = $0 }, onAttached: { flash(task.isNote ? "Arquivo anexado" : "Comprovante anexado") })
             }
             .quickLookPreview($receiptPreview)
             .onChange(of: receiptPreview) { [receiptPreview] next in
@@ -218,6 +228,8 @@ struct NativeTaskEditor: View {
                     }
                 }
                 #endif
+                if task.isNote { noteSheetContent }
+                else {
                 HStack(alignment: .top, spacing: 10) {
                     Button {
                         guard !task.id.isEmpty else { return }
@@ -228,6 +240,9 @@ struct NativeTaskEditor: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
+                        if task.id.isEmpty {
+                            Button { convertToNote() } label: { NativeChip(title: "Transformar em nota", icon: "note.text") }.disabled(!editable || saving)
+                        }
                         if !task.checks.contains(where: { $0.date != nil }) { NativeDateChip(fields: $task.fields, enabled: editable && !saving) }
                         Menu {
                             if task.id.isEmpty { ForEach(store.editableCategories) { category in Button(category.name) { task.fields["listId"] = .string(category.id) } } }
@@ -245,6 +260,7 @@ struct NativeTaskEditor: View {
                 }
                 TextField("Descrição ou anotações…", text: text("body"), axis: .vertical).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2...14).disabled(!editable || loading || closing)
                 if let pending = task.pendingAmount { NativeTaskPendingAmount(amount: pending) }
+                }
                 if let syncNotice {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(syncNotice, systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("task-sync-notice")
@@ -253,8 +269,10 @@ struct NativeTaskEditor: View {
                     }.buttonStyle(.borderless).padding(.vertical, 6)
                 }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
-            checklistSection
-            if showComments || !comments.isEmpty { commentsSection }
+            if !task.isNote {
+                checklistSection
+                if showComments || !comments.isEmpty { commentsSection }
+            }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(nativePaper).scrollDismissesKeyboard(.interactively)
         .task(id: loading) {
@@ -264,6 +282,53 @@ struct NativeTaskEditor: View {
             withAnimation { proxy.scrollTo(id, anchor: .center) }
         }
         }
+    }
+    private var noteHasText: Bool {
+        ![task.title, task.fields.text("body")].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+    private func convertToNote() {
+        task = task.noteDraft(pendingLine: newCheck)
+        newCheck = ""
+        newCheckFocused = false
+    }
+    private var noteSheetContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Título", text: text("title"), axis: .vertical)
+                .font(.title2.weight(.semibold)).lineLimit(1...4).disabled(!editable || loading || closing)
+                .accessibilityIdentifier("note-title")
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(store.editableCategories.filter { task.id.isEmpty || $0.fields.text("ownerId") == store.user?.id }) { category in
+                        Button(category.name) {
+                            if task.id.isEmpty { task.fields["listId"] = .string(category.id) }
+                            else { move(to: category.id) }
+                        }
+                    }
+                } label: { NativeChip(title: store.category(task), icon: "folder") }
+                .disabled(!editable || saving || (!task.id.isEmpty && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.fields.text("ownerId") != store.user?.id))
+                if !task.id.isEmpty {
+                    Button { Task { if editable { autosave?.cancel(); guard await commit(closing: false) else { return } }; privacy = true } } label: {
+                        NativeChip(title: "Proteção", icon: "lock.shield", active: !store.taskProtection(task.id).isEmpty)
+                    }.disabled(saving || loading || !store.canWrite)
+                }
+            }
+            if editable {
+                ZStack(alignment: .topLeading) {
+                    if task.fields.text("body").isEmpty {
+                        Text("Comece a escrever…").foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 5).accessibilityHidden(true)
+                    }
+                    TextEditor(text: text("body")).font(.body).scrollContentBackground(.hidden)
+                        .accessibilityLabel("Texto da nota").accessibilityIdentifier("note-body")
+                }.frame(minHeight: 260).disabled(loading || closing)
+            } else {
+                Text(task.fields.text("body")).font(.body).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(attachments) { file in
+                Button { previewReceipt(file) } label: { Label(file.fields.text("name"), systemImage: "doc").lineLimit(2) }
+                    .buttonStyle(.borderless)
+            }
+        }.padding(.vertical, 6)
     }
     private var synchronizedList: some View {
         editorList
@@ -524,6 +589,9 @@ struct NativeTaskEditor: View {
         }
     }
     private var valid: Bool {
+        if task.isNote {
+            return task.title.count <= 200 && task.fields.text("body").count <= 100_000
+        }
         !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !task.fields.flag("_nativeInvalidAmount") &&
         !task.checks.contains { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.fields.flag("_nativeInvalidAmount") }
@@ -531,6 +599,7 @@ struct NativeTaskEditor: View {
     private func close() {
         guard !saving else { return }
         if !editable || task == baseline && newCheck.isEmpty { dismiss(); return }
+        if task.isNote && task.id.isEmpty && !noteHasText { dismiss(); return }
         addCheck()
         if task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             task.fields["title"] = .string(String((task.checks.first?.title ?? task.fields.text("body").components(separatedBy: .newlines).first ?? "").prefix(200)))

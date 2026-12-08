@@ -23,6 +23,7 @@ struct NativeTaskIndex {
             guard task.isActive else { continue }
             categoryCounts[task.categoryID, default: 0] += 1
             scopes["all", default: 0] += 1
+            if task.isNote { scopes["notes", default: 0] += 1; continue }
             if task.fields.text("assignedTo") == userID { scopes["assigned", default: 0] += 1 }
             for scope in [TaskScope.today, .tomorrow, .overdue, .upcoming] where scope.matches(task, day: now, calendar: calendar) { scopes[scope.key, default: 0] += 1 }
             for day in Set(Self.dates(task).map { calendar.startOfDay(for: $0) }) {
@@ -33,6 +34,7 @@ struct NativeTaskIndex {
         tags = allTags.sorted()
     }
     static func dates(_ task: NativeTask) -> [Date] {
+        guard !task.isNote else { return [] }
         let dates = task.dates
         return dates.isEmpty ? [task.listDate ?? NativeDate.parse(task.fields.text("createdAt"))].compactMap { $0 } : dates
     }

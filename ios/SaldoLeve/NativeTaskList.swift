@@ -191,7 +191,7 @@ struct NativeTaskList: View {
                         ForEach(group.items) { task in
                             NativeTaskRow(store: store, task: task, showCategory: category.isEmpty, selecting: selecting, selected: selected.contains(task.id), select: { toggleSelection(task.id) })
                                 .listRowBackground(nativePaper).listRowInsets(EdgeInsets(top: store.layout.rowPadding, leading: 10, bottom: store.layout.rowPadding, trailing: 12))
-                                .swipeActions(edge: .leading, allowsFullSwipe: false) { if task.isActive || task.isDone { Button { Task { await store.complete(task) } } label: { Label(task.isDone ? "Reabrir" : task.completionLabel, systemImage: "checkmark") }.tint(.green).disabled(!store.canEdit(task)) } }
+                                .swipeActions(edge: .leading, allowsFullSwipe: false) { if !task.isNote && (task.isActive || task.isDone) { Button { Task { await store.complete(task) } } label: { Label(task.isDone ? "Reabrir" : task.completionLabel, systemImage: "checkmark") }.tint(.green).disabled(!store.canEdit(task)) } }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     // The trash is recoverable, so the swipe moves the task at once.
                                     if task.status == "trashed" { Button { Task { await store.changeStatus(task, to: "restore") } } label: { Label("Restaurar", systemImage: "arrow.uturn.backward") }.disabled(!store.canEdit(task)) }
@@ -261,14 +261,23 @@ struct NativeTaskList: View {
         HStack(spacing: 0) { Button { category = entry.id; scope = entry.archived ? .archived : .all; page = .list; selected.removeAll(); closeDrawer() } label: { HStack(spacing: 12) { Circle().fill(Color(nativeHex: entry.fields.text("color"))).frame(width: 9, height: 9).frame(width: 24); Text(entry.name).font(.system(size: 15)).lineLimit(1); Spacer(minLength: 1); Text("\(store.taskIndex.categoryCounts[entry.id] ?? 0)").font(.system(size: 12)).foregroundStyle(.secondary) }.foregroundStyle(category == entry.id ? nativeBlue : Color.primary).padding(.leading, 12).padding(.trailing, 6).frame(minHeight: 44) }.buttonStyle(.plain); if entry.fields.text("ownerId") == store.user?.id { Button { editingCategory = entry; closeDrawer(); categoryEditor = true } label: { Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 36, height: 44) }.accessibilityLabel("Editar " + entry.name) } }.background(category == entry.id ? nativeBlue.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10))
     }
     @ViewBuilder private func rowMenu(_ task: NativeTask) -> some View {
-        Button { store.openedTask = task } label: { Label("Abrir tarefa", systemImage: "square.and.pencil") }
+        Button { store.openedTask = task } label: { Label(task.isNote ? "Abrir nota" : "Abrir tarefa", systemImage: "square.and.pencil") }
         if store.canEdit(task) {
             if task.status == "trashed" { Button("Restaurar") { Task { await store.changeStatus(task, to: "restore") } } }
-            else { Button(task.isDone ? "Reabrir" : task.completionLabel) { Task { await store.complete(task) } }; Button(task.fields.flag("pinned") ? "Desafixar" : "Fixar no início") { patch(task, key: "pinned", value: .bool(!task.fields.flag("pinned"))) }; Button("Alterar data") { store.openedTask = task }; Button("Adiar 1 dia") { Task { await store.postpone(task) } }; Button(task.status == "archived" ? "Desarquivar" : "Arquivar") { Task { await store.changeStatus(task, to: task.status == "archived" ? "todo" : "archived") } }; Button("Mover para a lixeira", role: .destructive) { trashTask(task) } }
+            else {
+                Button(task.fields.flag("pinned") ? "Desafixar" : "Fixar no início") { patch(task, key: "pinned", value: .bool(!task.fields.flag("pinned"))) }
+                if !task.isNote {
+                    Button(task.isDone ? "Reabrir" : task.completionLabel) { Task { await store.complete(task) } }
+                    Button("Alterar data") { store.openedTask = task }
+                    Button("Adiar 1 dia") { Task { await store.postpone(task) } }
+                }
+                Button(task.status == "archived" ? "Desarquivar" : "Arquivar") { Task { await store.changeStatus(task, to: task.status == "archived" ? "todo" : "archived") } }
+                Button("Mover para a lixeira", role: .destructive) { trashTask(task) }
+            }
         }
         Button { privacyTask = task } label: { Label("Proteção da tarefa", systemImage: "lock.shield") }.disabled(!store.canWrite)
         Button("Selecionar") { selecting = true; toggleSelection(task.id) }.disabled(store.taskLocked(task.id))
-        if store.canEdit(task) { Button("Duplicar tarefa") { if task.checks.isEmpty { Task { await store.duplicate(task, withChecks: true) } } else { duplicatePrompt = task } } }
+        if store.canEdit(task) { Button(task.isNote ? "Duplicar nota" : "Duplicar tarefa") { if task.checks.isEmpty { Task { await store.duplicate(task, withChecks: true) } } else { duplicatePrompt = task } } }
         ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar", systemImage: "square.and.arrow.up") }
     }
     private var bulkBar: some View {
@@ -379,7 +388,12 @@ struct NativeTaskRow: View {
     var onOpen: (() -> Void)? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Button { if selecting { select() } else { Task { await store.complete(task) } } } label: { Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 23, weight: .light)).foregroundStyle(task.isDone ? Color.secondary.opacity(0.6) : nativeBlue).frame(width: 32, height: 44) }.disabled(!selecting && (!store.canEdit(task) || !["todo", "doing", "done"].contains(task.status))).accessibilityLabel(selecting ? "Selecionar " + task.title : task.isDone ? "Reabrir " + task.title : task.completionLabel + " " + task.title)
+            if task.isNote && !selecting {
+                Image(systemName: "note.text").font(.system(size: 20)).foregroundStyle(nativeBlue)
+                    .frame(width: 32, height: 44).accessibilityLabel("Nota")
+            } else {
+                Button { if selecting { select() } else { Task { await store.complete(task) } } } label: { Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 23, weight: .light)).foregroundStyle(task.isDone ? Color.secondary.opacity(0.6) : nativeBlue).frame(width: 32, height: 44) }.disabled(!selecting && (!store.canEdit(task) || !["todo", "doing", "done"].contains(task.status))).accessibilityLabel(selecting ? "Selecionar " + task.title : task.isDone ? "Reabrir " + task.title : task.completionLabel + " " + task.title)
+            }
             Button { if selecting { select() } else if let onOpen { onOpen() } else { store.openedTask = task } } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) { if store.taskLocked(task.id) { Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityLabel("Conteúdo protegido") }; if task.fields.flag("pinned") { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(nativeBlue) }; Text(task.title).font(.system(size: 16 * store.layout.textScale * accessibleScale, weight: .medium)).strikethrough(task.isDone).foregroundStyle(task.isDone ? Color(uiColor: .secondaryLabel) : Color(uiColor: .label)).multilineTextAlignment(.leading) }
