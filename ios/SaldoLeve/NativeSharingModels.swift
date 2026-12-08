@@ -47,19 +47,34 @@ struct NativeExpenseCardPayment {
 }
 
 enum NativeStandaloneReminderPlan {
-    static func build(_ records: [JSONObject], now: Date, preferences: NativeNotificationPreferences) -> [PlannedReminder] {
+    static func build(_ records: [JSONObject], now: Date, preferences: NativeNotificationPreferences, expenses: Bool = false) -> [PlannedReminder] {
+        if expenses && !preferences.expenses { return [] }
         var result: [PlannedReminder] = []
-        for record in records where record.text("status") == "active" {
+        for record in records where expenses || record.text("status") == "active" {
             guard var date = NativeDate.parse(record.text("scheduledAt")) else { continue }
+            let id = record.text("id")
+            let prefix = expenses ? "sl-task-expense-" : "sl-task-general-"
+            let taskID = expenses ? "expense:" + record.text("expenseId") : "reminder:" + id
+            let title = record.text("title"), body = record.text("body")
+            var added = 0, seen = Set<Date>()
+            if expenses && record.flag("postponed") {
+                let fire = preferences.deliveryDate(date)
+                if fire > now {
+                    result.append(.init(id: "\(prefix)\(id)-postponed", taskID: taskID, title: title, body: body, date: fire, sourceDate: date))
+                    added += 1; seen.insert(fire)
+                }
+                guard let resume = NativeDate.parse(record.text("resumeAt")) else { continue }
+                date = resume
+            }
             var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: record.text("timezone")) ?? TimeZone(identifier: "America/Sao_Paulo")!
             let anchor = (1...31).contains(record.integer("anchorDay")) ? record.integer("anchorDay") : calendar.component(.day, from: date)
             let month = (1...12).contains(record.integer("anchorMonth")) ? record.integer("anchorMonth") : calendar.component(.month, from: date)
             let hour = calendar.component(.hour, from: date), minute = calendar.component(.minute, from: date), second = calendar.component(.second, from: date)
-            var added = 0, seen = Set<Date>()
             for _ in 0..<2000 {
                 let fire = preferences.deliveryDate(date)
                 if fire > now, seen.insert(fire).inserted {
-                    result.append(.init(id: "sl-task-general-\(record.text("id"))-\(added)", taskID: "reminder:" + record.text("id"), title: record.text("title"), body: record.text("body"), date: fire)); added += 1
+                    result.append(.init(id: "\(prefix)\(id)-\(added)", taskID: taskID, title: title, body: body, date: fire, sourceDate: date))
+                    added += 1
                 }
                 if added == 8 || record.text("recurrence") == "once" { break }
                 let repeatKind = record.text("recurrence")

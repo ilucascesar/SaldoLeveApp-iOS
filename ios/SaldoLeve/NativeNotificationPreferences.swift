@@ -70,7 +70,9 @@ enum NativeAlertPause {
         let later = Set(result.map(\.taskID))
         var moved = Set<String>()
         for reminder in reminders.sorted(by: { $0.date < $1.date }) where reminder.date < until && !later.contains(reminder.taskID) && moved.insert(reminder.taskID).inserted {
-            result.append(PlannedReminder(id: reminder.id, taskID: reminder.taskID, title: reminder.title, body: reminder.body, date: until))
+            var deferred = reminder
+            deferred.date = until
+            result.append(deferred)
         }
         return result.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     }

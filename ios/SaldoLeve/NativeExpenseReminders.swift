@@ -1,35 +1,5 @@
 import SwiftUI
 
-enum NativeExpenseReminderPlan {
-    static func build(_ records: [JSONObject], now: Date, preferences: NativeNotificationPreferences) -> [PlannedReminder] {
-        guard preferences.expenses else { return [] }
-        var planned: [PlannedReminder] = []
-        for record in records {
-            guard var candidate = NativeDate.parse(record.text("scheduledAt")) else { continue }
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(identifier: record.text("timezone")) ?? TimeZone(identifier: "America/Sao_Paulo")!
-            let originalDay = calendar.component(.day, from: candidate)
-            let originalMonth = calendar.component(.month, from: candidate)
-            var seen = Set<Date>()
-            for index in 0..<8 {
-                let fire = preferences.deliveryDate(candidate)
-                if fire > now && seen.insert(fire).inserted { planned.append(.init(id: "sl-task-expense-\(record.text("id"))-\(index)", taskID: "expense:" + record.text("expenseId"), title: record.text("title"), body: record.text("body"), date: fire)) }
-                let recurrence = record.text("recurrence")
-                guard recurrence != "once" else { break }
-                let component: Calendar.Component = recurrence == "daily" ? .day : recurrence == "weekly" ? .weekOfYear : recurrence == "yearly" ? .year : .month
-                guard var next = calendar.date(byAdding: component, value: 1, to: candidate) else { break }
-                if recurrence == "monthly" || recurrence == "yearly" {
-                    if recurrence == "yearly" { next = calendar.date(bySetting: .month, value: originalMonth, of: next) ?? next }
-                    let lastDay = calendar.range(of: .day, in: .month, for: next)?.count ?? originalDay
-                    next = calendar.date(bySetting: .day, value: min(originalDay, lastDay), of: next) ?? next
-                }
-                candidate = next
-            }
-        }
-        return planned
-    }
-}
-
 struct NativeExpenseReminders: View {
     @ObservedObject var finance: NativeFinanceStore
     let expenseID: String

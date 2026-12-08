@@ -285,6 +285,7 @@ final class NativeStore: ObservableObject {
     // data confirmed by the server.
     static let shared = NativeStore()
     private var startTask: Task<Void, Never>?
+    private var notificationWriteGeneration = 0
     func ensureStarted() async {
         if startTask == nil { startTask = Task { await start() } }
         await startTask?.value
@@ -426,6 +427,7 @@ final class NativeStore: ObservableObject {
         guard networkAvailable else { markOffline(); return }
         refreshing = true; defer { refreshing = false }
         let protectionAtStart = protectionUpdate
+        let notificationAtStart = notificationWriteGeneration
         do {
             if !confirmedSnapshot.revisionToken.isEmpty && !offline && !needsSync && !working {
                 let change = try await retryRead { try await self.api.get(JSONObject.self, action: "sync_status", query: ["domain": "organizer"]) }
@@ -436,13 +438,13 @@ final class NativeStore: ObservableObject {
             }
             let next = try await retryRead { try await self.api.get(NativeSnapshot.self, action: "org_bootstrap") }
             guard next.configured else { throw NativeFailure(next.message ?? "Atualize as tabelas de Tarefas na hospedagem.") }
-            guard user?.id == id, protectionAtStart == protectionUpdate else { return }
+            guard user?.id == id, protectionAtStart == protectionUpdate, notificationAtStart == notificationWriteGeneration else { return }
             UserDefaults.standard.set(next.preferences.text("theme"), forKey: "nativeTheme")
             if next != confirmedSnapshot {
                 let visible = projectTasks(next)
                 let accessAtStart = taskAccessGeneration
                 let index = await Task.detached(priority: .userInitiated) { NativeTaskIndex(visible, userID: id) }.value
-                guard user?.id == id, protectionAtStart == protectionUpdate else { return }
+                guard user?.id == id, protectionAtStart == protectionUpdate, notificationAtStart == notificationWriteGeneration else { return }
                 confirmedSnapshot = next
                 taskIndex = accessAtStart == taskAccessGeneration ? index : NativeTaskIndex(projectTasks(next), userID: id)
                 snapshot = projectTasks(next)
@@ -453,7 +455,7 @@ final class NativeStore: ObservableObject {
             await refreshExpenseReminders(); await refreshGeneralReminders(); await platform.refresh()
         } catch {
             if NativeRequestError.isCancellation(error) { return }
-            guard user?.id == id else { return }
+            guard user?.id == id, notificationAtStart == notificationWriteGeneration else { return }
             if let e = error as? NativeFailure, [401, 428].contains(e.status) {
                 user = nil; api.clearSession(); reminders.clear(disable: false)
                 offline = false; needsSync = true; clearConnectionProblem()
@@ -478,11 +480,13 @@ final class NativeStore: ObservableObject {
     func refreshExpenseReminders() async {
         guard user != nil, !isPreview else { return }
         let userID = user?.id
+        let generation = notificationWriteGeneration
         do {
             let response = try await api.get(JSONObject.self, action: "native_expense_reminders")
-            guard user?.id == userID else { return }
+            guard user?.id == userID, generation == notificationWriteGeneration else { return }
             reminders.update(reminderSnapshot, expenseRecords: response.objects("items")); expenseReminderIssue = nil
         } catch {
+            guard user?.id == userID, generation == notificationWriteGeneration else { return }
             // Missing push tables or an older backend must not take Tarefas
             // offline. Explicitly clear stale expense alarms after this failure.
             reminders.update(reminderSnapshot, expenseRecords: [])
@@ -642,6 +646,48 @@ final class NativeStore: ObservableObject {
         }
         do { _ = try await mutate("org_save_item", fields) }
         catch { report(error) }
+    }
+    func postponeNotification(_ target: NativeDatedNotification, to date: Date, source: String?) async throws {
+        await ensureStarted()
+        guard let userID = user?.id else { throw NativeFailure("Entre no SaldoLeve para adiar a cobrança.") }
+        if !serverReady { await refresh() }
+        guard serverReady else { throw NativeFailure("Sem conexão com o servidor. A cobrança mantém a data anterior.") }
+        guard !working else { throw NativeFailure("O SaldoLeve está salvando outra alteração. Abra o app para conferir a cobrança.") }
+        working = true
+        defer { working = false }
+        var body: JSONObject = ["scheduledAt": .string(NativeDate.iso(date))]
+        if let source { body["sourceAt"] = .string(source) }
+        let action: String
+        switch target {
+        case .task(let id, let checkID):
+            action = "org_postpone_notification"
+            body["id"] = .string(id)
+            if let checkID { body["checkId"] = .string(checkID) }
+        case .expense(let id, let reminderID):
+            action = "push_postpone_expense_notification"
+            body["id"] = .string(reminderID)
+            body["expenseId"] = .string(id)
+        }
+        let saved = try await api.post(action: action, body: body)
+        guard user?.id == userID else { return }
+        notificationWriteGeneration += 1
+        if case .task(let id, _) = target {
+            let item = NativeTask(saved.record("item"))
+            guard item.id == id else { throw NativeFailure("Confira a data da tarefa no SaldoLeve.") }
+            var source = confirmedSnapshot
+            if let index = source.items.firstIndex(where: { $0.id == id }) {
+                if source.items[index].revision <= item.revision { source.items[index] = item }
+            } else {
+                source.items.append(item)
+            }
+            publishTasks(source)
+            persist()
+            await reminders.replacePostponed(target, snapshot: reminderSnapshot, expense: nil)
+        } else {
+            let reminder = saved.record("reminder")
+            guard !reminder.isEmpty else { throw NativeFailure("Confira a data do lembrete no SaldoLeve.") }
+            await reminders.replacePostponed(target, snapshot: reminderSnapshot, expense: reminder)
+        }
     }
     func logout() async {
         guard !working else { return }

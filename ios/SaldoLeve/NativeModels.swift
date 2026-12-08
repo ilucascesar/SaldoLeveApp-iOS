@@ -621,8 +621,26 @@ enum NativeTableImport {
 
 struct PlannedReminder: Identifiable, Equatable {
     let id: String, taskID: String, title: String, body: String
-    let date: Date
+    var date: Date
     var checkID: String? = nil
+    var sourceDate: Date? = nil
+}
+
+enum NativeDatedNotification: Equatable {
+    case task(id: String, checkID: String?)
+    case expense(id: String, reminderID: String)
+
+    init?(taskID: String, checkID: String?, identifier: String, thread: String) {
+        if taskID.hasPrefix("expense:"), identifier.hasPrefix("sl-task-expense-"),
+           let reminderID = identifier.dropFirst("sl-task-expense-".count).split(separator: "-").first,
+           let expenseID = Int(taskID.dropFirst("expense:".count)), expenseID > 0, let reminder = Int(reminderID), reminder > 0 {
+            self = .expense(id: String(expenseID), reminderID: String(reminder))
+        } else if let id = Int(taskID), id > 0, thread == "sl-task-" + taskID {
+            self = .task(id: taskID, checkID: checkID)
+        } else {
+            return nil
+        }
+    }
 }
 enum NativeReminderPlan {
     static func build(_ snapshot: NativeSnapshot, now: Date, limit: Int = 60, preferences: NativeNotificationPreferences = .init()) -> [PlannedReminder] {
@@ -632,14 +650,16 @@ enum NativeReminderPlan {
         quietCalendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
         for task in snapshot.items where task.isActive && !task.paused && task.fields["dateRemindersEnabled"] != .bool(false) {
             guard let category = snapshot.lists.first(where: { $0.id == task.categoryID }), !category.archived else { continue }
-            let targets: [(String, String, Date)] = task.checks.isEmpty
-                ? NativeDate.parse(task.fields.text("dueAt")).map { [("main", task.title, $0)] } ?? []
-                : task.checks.filter { preferences.subtasks && !$0.done && !$0.paused }.compactMap { check in check.date.map { (check.id, task.title + " → " + check.title, $0) } }
-            for (key, text, due) in targets {
+            let targets: [(String?, String, Date, Bool)] = task.checks.isEmpty
+                ? NativeDate.parse(task.fields.text("dueAt")).map { [(nil, task.title, $0, task.fields.text("remindersDeferredUntil") == task.fields.text("dueAt"))] } ?? []
+                : task.checks.filter { preferences.subtasks && !$0.done && !$0.paused }.compactMap { check in
+                    check.date.map { (check.id, task.title + " → " + check.title, $0, check.fields.text("remindersDeferredUntil") == check.fields.text("remindAt")) }
+                }
+            for (checkID, text, sourceDate, deferred) in targets {
                 // Match the existing 2-day/1-day/due schedule. Queue a finite
                 // horizon; no fake promise of server push or background sync.
-                var due = due
-                if task.fields.flag("weekendAdvance") {
+                var due = sourceDate
+                if !deferred && task.fields.flag("weekendAdvance") {
                     var calendar = Calendar(identifier: .gregorian)
                     calendar.timeZone = TimeZone(identifier: task.fields.text("timezone")) ?? quietCalendar.timeZone
                     let weekday = calendar.component(.weekday, from: due)
@@ -648,9 +668,9 @@ enum NativeReminderPlan {
                 }
                 let interval = Double(max(60, task.fields.integer("overdueMinutes"))) * 60
                 var events: [(String, String, Date)] = []
-                if preferences.twoDaysBefore { events.append(("before2", "Vence em 2 dias", due.addingTimeInterval(-172800))) }
-                if preferences.oneDayBefore { events.append(("before1", "Vence amanhã", due.addingTimeInterval(-86400))) }
-                if preferences.atDueTime { events.append(("due", "Tarefa pendente", due)) }
+                if !deferred && preferences.twoDaysBefore { events.append(("before2", "Vence em 2 dias", due.addingTimeInterval(-172800))) }
+                if !deferred && preferences.oneDayBefore { events.append(("before1", "Vence amanhã", due.addingTimeInterval(-86400))) }
+                if deferred || preferences.atDueTime { events.append(("due", "Tarefa pendente", due)) }
                 if preferences.repeatOverdue {
                     let firstRepeat = due.addingTimeInterval(max(1, floor(now.timeIntervalSince(due) / interval) + 1) * interval)
                     for index in 0..<60 { events.append(("repeat-\(index)", "Tarefa pendente", firstRepeat.addingTimeInterval(Double(index) * interval))) }
@@ -662,7 +682,8 @@ enum NativeReminderPlan {
                     let fire = preferences.deliveryDate(candidate)
                     if fire <= now { continue }
                     guard seen.insert(fire).inserted else { continue }
-                    planned.append(PlannedReminder(id: "sl-task-\(task.id)-\(key)-\(suffix)", taskID: task.id, title: title, body: text, date: fire, checkID: key == "main" ? nil : key))
+                    planned.append(PlannedReminder(id: "sl-task-\(task.id)-\(checkID ?? "main")-\(suffix)", taskID: task.id, title: title, body: text,
+                                                   date: fire, checkID: checkID, sourceDate: sourceDate))
                 }
             }
         }

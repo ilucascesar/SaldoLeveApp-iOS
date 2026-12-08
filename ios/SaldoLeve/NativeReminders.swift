@@ -66,7 +66,15 @@ final class NativeReminders: NSObject, UNUserNotificationCenterDelegate {
             let preserveBirthdays = self.birthdays == nil && UserDefaults.standard.bool(forKey: "nativeLocalReminders")
             let preservedBirthdayCount = preserveBirthdays ? existing.filter { $0.identifier.hasPrefix("sl-task-birthday-") }.count : 0
             // Location alerts are compared and kept (NativeGeofence), not rebuilt here.
-            center.removePendingNotificationRequests(withIdentifiers: existing.filter { $0.identifier.hasPrefix("sl-task-") && !$0.identifier.hasPrefix("sl-task-location-") && !(preserveBirthdays && $0.identifier.hasPrefix("sl-task-birthday-")) }.map(\.identifier))
+            center.removePendingNotificationRequests(withIdentifiers: existing.filter {
+                if $0.identifier.hasPrefix("sl-snooze-") {
+                    let target = $0.content.userInfo["taskID"] as? String ?? ""
+                    return target.hasPrefix("expense:") || NativeDatedNotification(taskID: target, checkID: nil,
+                        identifier: $0.identifier, thread: $0.content.threadIdentifier) != nil
+                }
+                return $0.identifier.hasPrefix("sl-task-") && !$0.identifier.hasPrefix("sl-task-location-")
+                    && !(preserveBirthdays && $0.identifier.hasPrefix("sl-task-birthday-"))
+            }.map(\.identifier))
             let preferences = NativeNotificationPreferences.read()
             if !preferences.badge || !UserDefaults.standard.bool(forKey: "nativeLocalReminders") { UIApplication.shared.applicationIconBadgeNumber = 0 }
             let settings = await center.notificationSettings()
@@ -81,7 +89,9 @@ final class NativeReminders: NSObject, UNUserNotificationCenterDelegate {
             let pause = NativeAlertPause.until(now: now)
             let computation = await Task.detached(priority: .utility) {
                 let dueDates = snapshot.items.filter { $0.isActive && !$0.paused }.compactMap(\.nextDate).sorted()
-                let all = NativeAlertPause.filter(NativeReminderPlan.build(snapshot, now: now, preferences: preferences) + NativeExpenseReminderPlan.build(expenses, now: now, preferences: preferences) + NativeStandaloneReminderPlan.build(general, now: now, preferences: preferences), until: pause)
+                let all = NativeAlertPause.filter(NativeReminderPlan.build(snapshot, now: now, preferences: preferences)
+                    + NativeStandaloneReminderPlan.build(expenses, now: now, preferences: preferences, expenses: true)
+                    + NativeStandaloneReminderPlan.build(general, now: now, preferences: preferences), until: pause)
                 let birthdayAlarms = Array(NativeAlertPause.filter(NativeBirthdayPlan.build(birthdayRecords, now: now, preferences: preferences), until: pause).prefix(20))
                 let otherAlarms = NativeReminderPlan.select(all, limit: max(0, 60 - locations.count - birthdayAlarms.count - preservedBirthdayCount))
                 let alarms = (birthdayAlarms + otherAlarms).sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
@@ -100,11 +110,32 @@ final class NativeReminders: NSObject, UNUserNotificationCenterDelegate {
                 content.userInfo = ["taskID": reminder.taskID]
                 content.categoryIdentifier = NativeReminderActions.category(for: reminder.taskID)
                 if let checkID = reminder.checkID { content.userInfo["checkID"] = checkID }
+                if let sourceDate = reminder.sourceDate { content.userInfo["sourceAt"] = NativeDate.iso(sourceDate) }
                 let interval = max(1, reminder.date.timeIntervalSinceNow)
                 try? await center.add(UNNotificationRequest(identifier: reminder.id, content: content,
                                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)))
             }
         }
+    }
+    func replacePostponed(_ target: NativeDatedNotification, snapshot: NativeSnapshot, expense: JSONObject?) async {
+        if let expense {
+            expenseRecords.removeAll { $0.text("id") == expense.text("id") }
+            expenseRecords.append(expense)
+        }
+        queued?.cancel()
+        await queued?.value
+        func matches(_ request: UNNotificationRequest) -> Bool {
+            guard let taskID = request.content.userInfo["taskID"] as? String else { return false }
+            if case .expense(let id, _) = target, request.identifier.hasPrefix("sl-snooze-"), taskID == "expense:" + id { return true }
+            return NativeDatedNotification(taskID: taskID, checkID: request.content.userInfo["checkID"] as? String,
+                                            identifier: request.identifier, thread: request.content.threadIdentifier) == target
+        }
+        let pending = await center.pendingNotificationRequests().filter(matches)
+        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier))
+        let delivered = await center.deliveredNotifications().filter { matches($0.request) }
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier))
+        update(snapshot)
+        await queued?.value
     }
     func permission() async -> UNNotificationSettings { await center.notificationSettings() }
     func pendingCount() async -> Int { await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix("sl-task-") }.count }
@@ -137,9 +168,27 @@ final class NativeReminders: NSObject, UNUserNotificationCenterDelegate {
         let checkID = response.notification.request.content.userInfo["checkID"] as? String
         let action = response.actionIdentifier
         if let delay = NativeReminderActions.snoozeDate(for: action) {
-            // Adiar: o mesmo aviso volta no horário escolhido. O prefixo é outro
-            // (sl-snooze-) para a reconstrução dos avisos não apagá-lo.
-            let content = (response.notification.request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+            let original = response.notification.request
+            let target = id.flatMap { NativeDatedNotification(taskID: $0, checkID: checkID, identifier: original.identifier,
+                                                                thread: original.content.threadIdentifier) }
+            if let target {
+                let source = original.content.userInfo["sourceAt"] as? String
+                let date = Date(timeIntervalSince1970: ceil(delay.timeIntervalSince1970 / 60) * 60)
+                Task { @MainActor in
+                    defer { completionHandler() }
+                    do { try await NativeStore.shared.postponeNotification(target, to: date, source: source) }
+                    catch { await NativeReminderActions.warn(error.localizedDescription) }
+                }
+                return
+            }
+            if id?.hasPrefix("expense:") == true {
+                Task { @MainActor in
+                    await NativeReminderActions.warn("Abra a despesa no SaldoLeve para adiar este aviso antigo.")
+                    completionHandler()
+                }
+                return
+            }
+            let content = (original.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
             content.badge = nil
             let request = UNNotificationRequest(identifier: "sl-snooze-" + UUID().uuidString, content: content,
                                                 trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(60, delay.timeIntervalSinceNow), repeats: false))
@@ -193,7 +242,7 @@ enum NativeReminderActions {
             if store.taskByID(taskID)?.isDone != true { await warn("Não deu para concluir daqui (talvez peça um valor ou senha). Abra o app.") }
         }
     }
-    private static func warn(_ text: String) async {
+    fileprivate static func warn(_ text: String) async {
         let content = UNMutableNotificationContent()
         content.title = "SaldoLeve"; content.body = text; content.sound = .default
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sl-action-warning", content: content,

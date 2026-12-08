@@ -28,6 +28,8 @@ import UserNotifications
 final class NativeAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         NativeBackgroundRefresh.register()
+        // Install the notification delegate before iOS delivers a background action.
+        _ = NativeStore.shared
         // iOS relaunches the app in the background when a saved place is crossed.
         NativeGeofence.shared.start()
         return true

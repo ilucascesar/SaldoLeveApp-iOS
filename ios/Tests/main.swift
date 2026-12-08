@@ -76,6 +76,35 @@ snapshot.items = [task]; snapshot.items[0].fields["dateRemindersEnabled"] = .boo
 check(NativeReminderPlan.build(snapshot, now: now).isEmpty, "Disabled task reminders must remain disabled")
 snapshot.items = [task]; snapshot.lists[0].fields["archived"] = .bool(true)
 check(NativeReminderPlan.build(snapshot, now: now).isEmpty, "Archived categories never notify")
+snapshot.lists[0].fields["archived"] = .bool(false)
+let chosenDeadline = "2027-01-16T13:17:00Z"
+var snoozedTask = task
+let testsChecks: [JSONValue] = [
+    .object(["id": .string("bills"), "text": .string("Conta"), "remindAt": .string(chosenDeadline), "remindersDeferredUntil": .string(chosenDeadline)]),
+    .object(["id": .string("other"), "text": .string("Outra"), "remindAt": .string("2027-01-12T12:00:00Z")])
+]
+snoozedTask.fields["checklist"] = .array(testsChecks)
+snoozedTask.fields["weekendAdvance"] = .bool(true)
+snapshot.items = [snoozedTask]
+let rescheduled = NativeReminderPlan.build(snapshot, now: now)
+let billAlarms = rescheduled.filter { $0.checkID == "bills" }
+let deadline = NativeDate.parse(chosenDeadline)!
+check(billAlarms.first?.date == deadline && billAlarms.allSatisfy { $0.date >= deadline && $0.sourceDate == deadline },
+    "A postponed Saturday bill sends at the chosen minute without early or Friday alerts")
+check(rescheduled.contains { $0.checkID == "other" && $0.date < deadline }, "Postponing one bill keeps another subtask's alarms")
+let quietDeferral = NativeAlertPause.filter([billAlarms[0]], until: deadline.addingTimeInterval(60))
+check(quietDeferral.first?.checkID == "bills" && quietDeferral.first?.sourceDate == deadline,
+    "An alert held by the pause still identifies the exact subtask and deadline")
+check(NativeDatedNotification(taskID: "7", checkID: "bills", identifier: billAlarms[0].id, thread: "sl-task-7") == .task(id: "7", checkID: "bills")
+    && NativeDatedNotification(taskID: "7", checkID: nil, identifier: "sl-task-location-any", thread: "sl-task-location") == nil,
+    "Dated task actions target the original row and location actions cannot change deadlines")
+let expensePlan = NativeStandaloneReminderPlan.build([["id": .string("41"), "expenseId": .string("23"), "recurrence": .string("monthly"),
+    "timezone": .string("America/Sao_Paulo"), "scheduledAt": .string(chosenDeadline), "postponed": .bool(true),
+    "resumeAt": .string("2027-02-15T12:00:00Z"), "anchorDay": .number(15)]], now: now, preferences: .init(), expenses: true)
+check(expensePlan.first?.date == deadline && expensePlan.dropFirst().first?.date == NativeDate.parse("2027-02-15T12:00:00Z"),
+    "The expense's postponed occurrence is followed by its regular schedule")
+check(NativeDatedNotification(taskID: "expense:23", checkID: nil, identifier: "sl-task-expense-41-0", thread: "sl-task-expense:23")
+    == .expense(id: "23", reminderID: "41"), "Existing iPhone alerts identify the exact expense reminder")
 print("Native task models: metadata, money, capture idempotency, dates and local reminder tests passed.")
 
 // Match the web's exact-day filters and ordering without losing archived lists.
