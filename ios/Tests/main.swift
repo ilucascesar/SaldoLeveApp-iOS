@@ -14,6 +14,8 @@ check(noteDraft.isNote && noteDraft.checks.isEmpty && noteDraft.listDate == nil
     && noteDraft.fields.text("body") == "  0012\n\nTexto  \n123,00\núltima linha", "Notes preserve literal text and numbers when switching a new draft")
 check(TaskScope.all.matches(noteDraft) && TaskScope.notes.matches(noteDraft) && !TaskScope.today.matches(noteDraft)
     && NativeTaskIndex.dates(noteDraft).isEmpty, "Notes stay out of agenda and date filters")
+check(TaskScope.notes.matches(noteDraft.protectedPreview) && noteDraft.protectedPreview.fields.text("body").isEmpty,
+    "A protected note remains findable without exposing its text")
 check(address.contains(URL(string: "https://tools.ilucas.com.br/SaldoLeveApp/login.php")!), "Login shares the configured HTTPS origin")
 check(address.contains(URL(string: "https://tools.ilucas.com.br:443/SaldoLeveApp/api.php?api=export")!), "Default HTTPS port")
 check(address.contains(URL(string: "https://TOOLS.ILUCAS.COM.BR/SaldoLeveApp/nova_senha.php")!), "Host case")

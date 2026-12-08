@@ -281,7 +281,14 @@ struct NativeTaskList: View {
         ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar", systemImage: "square.and.arrow.up") }
     }
     private var bulkBar: some View {
-        HStack(spacing: 12) { Text("\(selected.count)\nselecionadas").font(.system(size: 11)).foregroundStyle(.secondary); Button { bulk("complete") } label: { Label("Concluir", systemImage: "checkmark") }.disabled(selected.isEmpty || !store.canWrite); Button(role: .destructive) { bulkTrash = true } label: { Label("Lixeira", systemImage: "trash") }.disabled(selected.isEmpty || !store.canWrite); Spacer(); Button { selecting = false; selected.removeAll() } label: { Image(systemName: "xmark").frame(width: 32, height: 40) }.accessibilityLabel("Cancelar seleção") }.font(.system(size: 13)).padding(.horizontal, 16).padding(.vertical, 8).background(.regularMaterial)
+        let hasSelectedTask = store.snapshot.items.contains { selected.contains($0.id) && !$0.isNote }
+        return HStack(spacing: 12) {
+            Text("\(selected.count)\nselecionados").font(.system(size: 11)).foregroundStyle(.secondary)
+            Button { bulk("complete") } label: { Label("Concluir", systemImage: "checkmark") }.disabled(!hasSelectedTask || !store.canWrite)
+            Button(role: .destructive) { bulkTrash = true } label: { Label("Lixeira", systemImage: "trash") }.disabled(selected.isEmpty || !store.canWrite)
+            Spacer()
+            Button { selecting = false; selected.removeAll() } label: { Image(systemName: "xmark").frame(width: 32, height: 40) }.accessibilityLabel("Cancelar seleção")
+        }.font(.system(size: 13)).padding(.horizontal, 16).padding(.vertical, 8).background(.regularMaterial)
     }
     private var contextDate: Date? { page == .calendar ? Calendar.current.startOfDay(for: calendarDay) : scope == .today ? Calendar.current.startOfDay(for: Date()) : scope == .tomorrow ? Calendar.current.startOfDay(for: Calendar.current.date(byAdding: .day, value: 1, to: Date())!) : nil }
     private func choose(_ value: TaskScope) { scope = value; category = ""; tag = ""; selected.removeAll(); selecting = false; page = .list }

@@ -127,7 +127,7 @@ struct NativeTask: Codable, Identifiable, Equatable {
     var id: String { fields.text("id") }
     var title: String { fields.text("title") }
     var protectedPreview: NativeTask {
-        let allowed: Set<String> = ["id", "listId", "title", "status", "revision", "createdAt", "updatedAt"]
+        let allowed: Set<String> = ["id", "listId", "title", "kind", "status", "revision", "createdAt", "updatedAt"]
         var preview = fields.filter { allowed.contains($0.key) }
         preview["_categoryLocked"] = .bool(true)
         return NativeTask(preview)
