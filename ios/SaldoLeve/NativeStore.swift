@@ -163,18 +163,19 @@ final class NativeStore: ObservableObject {
         }
         return visible
     }
-    func unlockTask(_ id: String, password: String = "") async throws {
+    func unlockTask(_ id: String, password: String? = nil) async throws {
         guard let userID = user?.id else { return }
         let protection = taskProtection(id)
         let revision = protection.text("revision")
         guard !revision.isEmpty else { return }
         let generation = taskAccessGeneration
-        if protection.text("mode") == "password" {
-            guard networkAvailable else { throw NativeFailure("Conecte-se para conferir a senha da tarefa.") }
+        if let password {
+            guard networkAvailable else { throw NativeFailure("Conecte-se para conferir a senha.") }
             _ = try await api.post(action: "org_task_protection", body: [
                 "operation": .string("unlock"), "itemId": .string(id), "revision": .string(revision), "currentPassword": .string(password)
             ])
         } else {
+            guard ["face", "face_password"].contains(protection.text("mode")) else { throw NativeFailure("Digite a senha para desbloquear.") }
             try await Self.authenticateTaskWithFaceID()
         }
         guard !Task.isCancelled, generation == taskAccessGeneration, user?.id == userID,
