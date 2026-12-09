@@ -126,6 +126,29 @@ struct NativeNoteCursor {
     var fields: JSONObject { ["index": .number(Double(index)), "offset": .number(Double(offset))] }
 }
 
+struct NativeNoteRun: Equatable {
+    var text: String
+    var bold = false
+    var italic = false
+    var size = 0
+
+    init(text: String, bold: Bool = false, italic: Bool = false, size: Int = 0) {
+        self.text = text
+        self.bold = bold
+        self.italic = italic
+        self.size = min(2, max(-1, size))
+    }
+
+    init(_ fields: JSONObject) {
+        self.init(text: fields.text("text"), bold: fields.flag("bold"), italic: fields.flag("italic"), size: fields.integer("size"))
+    }
+
+    var styled: Bool { bold || italic || size != 0 }
+    var fields: JSONObject {
+        ["text": .string(text), "bold": .bool(bold), "italic": .bool(italic), "size": .number(Double(size))]
+    }
+}
+
 enum NativeNoteDocument {
     static func blocks(_ fields: JSONObject, fileIDs: [String]) -> [JSONValue] {
         var document: [JSONValue] = [.string("")]
@@ -143,6 +166,12 @@ enum NativeNoteDocument {
 
     static func text(_ blocks: [JSONValue]) -> String {
         blocks.compactMap { if case .string(let text) = $0 { return text }; return nil }.joined()
+    }
+
+    static func runs(_ fields: JSONObject, index: Int, text: String) -> [NativeNoteRun] {
+        let entry = fields.objects("noteFormatting").first { $0.integer("index") == index }
+        let runs = entry?.objects("runs").map(NativeNoteRun.init) ?? []
+        return runs.map(\.text).joined() == text ? runs : [NativeNoteRun(text: text)]
     }
 }
 

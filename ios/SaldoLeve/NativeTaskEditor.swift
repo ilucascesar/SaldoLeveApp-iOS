@@ -22,6 +22,7 @@ struct NativeTaskEditor: View {
     @State private var saving = false
     @State private var attachments: [NativeRecord] = []
     @State private var noteCursor: NativeNoteCursor?
+    @State private var noteFormatRequest: NativeNoteFormatRequest?
     @State private var noteFocus: NativeNoteFocus?
     @State private var noteFocusAfterSheet: NativeNoteCursor?
     @State private var noteRemoval: NativeRecord?
@@ -334,6 +335,11 @@ struct NativeTaskEditor: View {
                     }.disabled(saving || loading || !store.canWrite)
                 }
             }
+            if editable {
+                NativeNoteToolbar { action in
+                    noteFormatRequest = NativeNoteFormatRequest(action: action, index: noteCursor?.index ?? 0)
+                }.disabled(loading || closing)
+            }
             noteDocumentView
         }.padding(.vertical, 6)
     }
@@ -343,18 +349,18 @@ struct NativeTaskEditor: View {
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(blocks.indices, id: \.self) { index in
                 if case .string(let value) = blocks[index] {
-                    if editable {
+                    if editable || !value.isEmpty {
                         ZStack(alignment: .topLeading) {
-                            if blocks.count == 1 && value.isEmpty {
+                            if editable && blocks.count == 1 && value.isEmpty {
                                 Text("Comece a escrever…").foregroundStyle(.secondary).accessibilityHidden(true)
                             }
-                            NativeNoteText(text: noteText(at: index), editable: !loading && !closing,
-                                           focus: noteFocus?.cursor.index == index ? noteFocus : nil) { offset in
+                            NativeNoteText(runs: noteRuns(at: index), editable: editable && !loading && !closing,
+                                           focus: noteFocus?.cursor.index == index ? noteFocus : nil,
+                                           format: noteFormatRequest?.index == index ? noteFormatRequest : nil,
+                                           formatUsed: { id in if noteFormatRequest?.id == id { noteFormatRequest = nil } }) { offset in
                                 noteCursor = NativeNoteCursor(index: index, offset: offset)
                             }
                         }.frame(minHeight: 26)
-                    } else if !value.isEmpty {
-                        Text(verbatim: value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else if let file = attachments.first(where: { $0.id == blocks[index].object.text("fileId") }) {
                     NativeNoteMedia(api: store.api, file: file) { previewReceipt(file) }
@@ -366,12 +372,20 @@ struct NativeTaskEditor: View {
             if editable { Spacer(minLength: 180).allowsHitTesting(false) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func noteText(at index: Int) -> Binding<String> {
-        Binding(get: { noteDocument.indices.contains(index) ? noteDocument[index].string : "" }, set: { value in
+    private func noteRuns(at index: Int) -> Binding<[NativeNoteRun]> {
+        Binding(get: {
+            let blocks = noteDocument
+            return NativeNoteDocument.runs(task.fields, index: index, text: blocks.indices.contains(index) ? blocks[index].string : "")
+        }, set: { runs in
             var blocks = noteDocument
             guard blocks.indices.contains(index), case .string = blocks[index] else { return }
-            blocks[index] = .string(value)
+            blocks[index] = .string(runs.map(\.text).joined())
+            var formatting = task.fields.objects("noteFormatting").filter { $0.integer("index") != index }
+            if runs.contains(where: \.styled) {
+                formatting.append(["index": .number(Double(index)), "runs": .array(runs.map { .object($0.fields) })])
+            }
             task.fields["noteBlocks"] = .array(blocks)
+            task.fields["noteFormatting"] = .array(formatting.sorted { $0.integer("index") < $1.integer("index") }.map(JSONValue.object))
             task.fields["body"] = .string(NativeNoteDocument.text(blocks))
         })
     }

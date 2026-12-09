@@ -22,6 +22,11 @@ let inlineFields: JSONObject = ["body": .string("ignorando a projeção antiga")
 let inlineDocument = NativeNoteDocument.blocks(inlineFields, fileIDs: ["48", "53"])
 check(inlineDocument == [.string("Antes🙂"), inlineFile, .string("Depois"), legacyFile, .string("")]
     && NativeNoteDocument.text(inlineDocument) == "Antes🙂Depois", "Inline files preserve surrounding text and legacy media append to the note")
+let styledRun = NativeNoteRun(text: "Antes🙂", bold: true, italic: true, size: 2)
+let styledFields: JSONObject = ["noteFormatting": .array([.object(["index": .number(0), "runs": .array([.object(styledRun.fields)])])])]
+check(NativeNoteDocument.runs(styledFields, index: 0, text: "Antes🙂") == [styledRun]
+    && NativeNoteDocument.runs(styledFields, index: 0, text: "Texto antigo editado") == [NativeNoteRun(text: "Texto antigo editado")],
+    "Formatting must round trip without altering the plain text shown to older clients")
 check(address.contains(URL(string: "https://tools.ilucas.com.br/SaldoLeveApp/login.php")!), "Login shares the configured HTTPS origin")
 check(address.contains(URL(string: "https://tools.ilucas.com.br:443/SaldoLeveApp/api.php?api=export")!), "Default HTTPS port")
 check(address.contains(URL(string: "https://TOOLS.ILUCAS.COM.BR/SaldoLeveApp/nova_senha.php")!), "Host case")
