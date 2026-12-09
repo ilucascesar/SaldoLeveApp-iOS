@@ -119,6 +119,33 @@ enum NativeDate {
         return NSDecimalNumber(decimal: number * 100).rounding(accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 0, raiseOnExactness: false, raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false)).intValue
     }
 }
+struct NativeNoteCursor {
+    let index: Int
+    let offset: Int
+
+    var fields: JSONObject { ["index": .number(Double(index)), "offset": .number(Double(offset))] }
+}
+
+enum NativeNoteDocument {
+    static func blocks(_ fields: JSONObject, fileIDs: [String]) -> [JSONValue] {
+        var document: [JSONValue] = [.string("")]
+        var seen = Set<String>()
+        for block in fields["noteBlocks"]?.array ?? [.string(fields.text("body"))] {
+            if case .string(let text) = block {
+                let index = document.count - 1
+                document[index] = .string(document[index].string + text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+            }
+            else if let id = block.object["fileId"]?.string, seen.insert(id).inserted { document += [block, .string("")] }
+        }
+        for id in fileIDs where seen.insert(id).inserted { document += [.object(["fileId": .string(id)]), .string("")] }
+        return document
+    }
+
+    static func text(_ blocks: [JSONValue]) -> String {
+        blocks.compactMap { if case .string(let text) = $0 { return text }; return nil }.joined()
+    }
+}
+
 struct NativeTask: Codable, Identifiable, Equatable {
     var fields: JSONObject
     init(_ fields: JSONObject) { self.fields = fields }

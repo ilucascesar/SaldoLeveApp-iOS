@@ -41,7 +41,7 @@ struct NativeTaskConflict: Identifiable {
 struct NativeTaskMerge {
     var task: NativeTask
     var conflicts: [NativeTaskConflict] = []
-    static let taskKeys = ["kind", "title", "body", "status", "dueAt", "startAt", "sortOrder", "assignedTo", "tags", "pinned", "important", "urgent", "timezone", "section", "repeat", "reminderOffsets", "overdueMinutes", "dateRemindersEnabled", "moneyMode", "amountCents", "variableAmount", "weekendAdvance", "pausedUntil"]
+    static let taskKeys = ["kind", "title", "body", "noteBlocks", "status", "dueAt", "startAt", "sortOrder", "assignedTo", "tags", "pinned", "important", "urgent", "timezone", "section", "repeat", "reminderOffsets", "overdueMinutes", "dateRemindersEnabled", "moneyMode", "amountCents", "variableAmount", "weekendAdvance", "pausedUntil"]
     static let checkKeys = ["text", "done", "remindAt", "repeatMonthly", "amountCents", "paidAmountCents", "variableAmount", "pausedUntil"]
     private static let moneyKeys: Set<String> = ["done", "amountCents", "paidAmountCents"]
     private static func equal(_ a: JSONValue?, _ b: JSONValue?) -> Bool { (a ?? .null) == (b ?? .null) }

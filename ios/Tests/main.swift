@@ -16,6 +16,12 @@ check(TaskScope.all.matches(noteDraft) && TaskScope.notes.matches(noteDraft) && 
     && NativeTaskIndex.dates(noteDraft).isEmpty, "Notes stay out of agenda and date filters")
 check(TaskScope.notes.matches(noteDraft.protectedPreview) && noteDraft.protectedPreview.fields.text("body").isEmpty,
     "A protected note remains findable without exposing its text")
+let inlineFile: JSONValue = .object(["fileId": .string("48")])
+let legacyFile: JSONValue = .object(["fileId": .string("53")])
+let inlineFields: JSONObject = ["body": .string("ignorando a projeção antiga"), "noteBlocks": .array([.string("Antes🙂"), inlineFile, .string("Depois")])]
+let inlineDocument = NativeNoteDocument.blocks(inlineFields, fileIDs: ["48", "53"])
+check(inlineDocument == [.string("Antes🙂"), inlineFile, .string("Depois"), legacyFile, .string("")]
+    && NativeNoteDocument.text(inlineDocument) == "Antes🙂Depois", "Inline files preserve surrounding text and legacy media append to the note")
 check(address.contains(URL(string: "https://tools.ilucas.com.br/SaldoLeveApp/login.php")!), "Login shares the configured HTTPS origin")
 check(address.contains(URL(string: "https://tools.ilucas.com.br:443/SaldoLeveApp/api.php?api=export")!), "Default HTTPS port")
 check(address.contains(URL(string: "https://TOOLS.ILUCAS.COM.BR/SaldoLeveApp/nova_senha.php")!), "Host case")

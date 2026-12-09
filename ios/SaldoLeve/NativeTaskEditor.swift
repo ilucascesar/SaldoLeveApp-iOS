@@ -21,6 +21,10 @@ struct NativeTaskEditor: View {
     @State private var saved = false
     @State private var saving = false
     @State private var attachments: [NativeRecord] = []
+    @State private var noteCursor: NativeNoteCursor?
+    @State private var noteFocus: NativeNoteFocus?
+    @State private var noteFocusAfterSheet: NativeNoteCursor?
+    @State private var noteRemoval: NativeRecord?
     @State private var comments: [NativeRecord] = []
     @State private var comment = ""
     @State private var receiptTarget: NativeReceiptTarget?
@@ -106,7 +110,7 @@ struct NativeTaskEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { close() }.disabled(saving || loading) }
                 ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty && !task.isNote ? "Adicionar" : "Salvar") { save() }.bold().disabled(saving || loading || store.working || (task.isNote ? !noteHasText && task.id.isEmpty : task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) } }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled((task.id.isEmpty && (!task.isNote || !editable)) || saving || loading).accessibilityLabel(task.isNote ? "Anexos da nota" : "Anexos e comprovantes")
+                    Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled((task.isNote ? !editable : task.id.isEmpty) || saving || loading).accessibilityLabel(task.isNote ? "Inserir arquivo na nota" : "Anexos e comprovantes")
                     Button { history = true } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 38, height: 40) }.disabled(task.id.isEmpty || saving || loading).accessibilityLabel("Histórico")
                     Menu {
                         if task.isNote {
@@ -147,8 +151,26 @@ struct NativeTaskEditor: View {
             }
             .sheet(isPresented: $installmentGenerator) { NativeInstallmentGenerator(task: $task) }
             .sheet(item: $installmentSelection) { selection in NativeInstallmentPayment(task: Binding(get: { task }, set: replaceTask), initialCheckID: selection.checkID, commit: { autosave?.cancel(); return await commit(closing: false) }) }
-            .sheet(item: $receiptTarget) { target in
-                NativeTaskReceipts(store: store, target: target, onFilesChanged: { attachments = $0 }, onAttached: { flash(task.isNote ? "Arquivo anexado" : "Comprovante anexado") })
+            .sheet(item: $receiptTarget, onDismiss: {
+                if let cursor = noteFocusAfterSheet {
+                    noteFocus = NativeNoteFocus(cursor: cursor)
+                    noteFocusAfterSheet = nil
+                }
+            }) { target in
+                NativeTaskReceipts(store: store, target: target, onFilesChanged: { attachments = $0 },
+                    onAttached: { flash(task.isNote ? "Arquivo inserido" : "Comprovante anexado") },
+                    onNoteChanged: { details, cursor in
+                        let current = NativeTask(details.record("item"))
+                        guard current.id == task.id, current.revision >= task.revision else { return }
+                        adoptServer(current)
+                        noteCursor = cursor
+                        noteFocusAfterSheet = cursor
+                    })
+            }
+            .confirmationDialog("Remover arquivo da nota?", isPresented: Binding(get: { noteRemoval != nil }, set: { if !$0 { noteRemoval = nil } }), titleVisibility: .visible) {
+                Button("Remover", role: .destructive) {
+                    if let file = noteRemoval { removeNoteFile(file) }
+                }
             }
             .quickLookPreview($receiptPreview)
             .onChange(of: receiptPreview) { [receiptPreview] next in
@@ -312,23 +334,57 @@ struct NativeTaskEditor: View {
                     }.disabled(saving || loading || !store.canWrite)
                 }
             }
-            if editable {
-                ZStack(alignment: .topLeading) {
-                    if task.fields.text("body").isEmpty {
-                        Text("Comece a escrever…").foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 5).accessibilityHidden(true)
-                    }
-                    TextEditor(text: text("body")).font(.body).scrollContentBackground(.hidden)
-                        .accessibilityLabel("Texto da nota").accessibilityIdentifier("note-body")
-                }.frame(minHeight: 260).disabled(loading || closing)
-            } else {
-                Text(task.fields.text("body")).font(.body).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ForEach(attachments) { file in
-                Button { previewReceipt(file) } label: { Label(file.fields.text("name"), systemImage: "doc").lineLimit(2) }
-                    .buttonStyle(.borderless)
-            }
+            noteDocumentView
         }.padding(.vertical, 6)
+    }
+    private var noteDocument: [JSONValue] { NativeNoteDocument.blocks(task.fields, fileIDs: attachments.map(\.id)) }
+    private var noteDocumentView: some View {
+        let blocks = noteDocument
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(blocks.indices, id: \.self) { index in
+                if case .string(let value) = blocks[index] {
+                    if editable {
+                        ZStack(alignment: .topLeading) {
+                            if blocks.count == 1 && value.isEmpty {
+                                Text("Comece a escrever…").foregroundStyle(.secondary).accessibilityHidden(true)
+                            }
+                            NativeNoteText(text: noteText(at: index), editable: !loading && !closing,
+                                           focus: noteFocus?.cursor.index == index ? noteFocus : nil) { offset in
+                                noteCursor = NativeNoteCursor(index: index, offset: offset)
+                            }
+                        }.frame(minHeight: 26)
+                    } else if !value.isEmpty {
+                        Text(verbatim: value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if let file = attachments.first(where: { $0.id == blocks[index].object.text("fileId") }) {
+                    NativeNoteMedia(api: store.api, file: file) { previewReceipt(file) }
+                        .contextMenu {
+                            if editable && !saving { Button("Remover arquivo", role: .destructive) { noteRemoval = file } }
+                        }
+                }
+            }
+            if editable { Spacer(minLength: 180).allowsHitTesting(false) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func noteText(at index: Int) -> Binding<String> {
+        Binding(get: { noteDocument.indices.contains(index) ? noteDocument[index].string : "" }, set: { value in
+            var blocks = noteDocument
+            guard blocks.indices.contains(index), case .string = blocks[index] else { return }
+            blocks[index] = .string(value)
+            task.fields["noteBlocks"] = .array(blocks)
+            task.fields["body"] = .string(NativeNoteDocument.text(blocks))
+        })
+    }
+    private func removeNoteFile(_ file: NativeRecord) {
+        Task {
+            autosave?.cancel()
+            guard await commit(closing: false) else { return }
+            do {
+                _ = try await store.mutate("org_delete_attachment", ["id": .string(file.id)])
+                noteCursor = nil
+                await reload()
+            } catch { receiptIssue = error.localizedDescription }
+        }
     }
     private var synchronizedList: some View {
         editorList
@@ -407,6 +463,7 @@ struct NativeTaskEditor: View {
     }
     private func openReceipts(_ checkID: String = "") {
         guard !saving, !loading else { return }
+        let point = noteCursor
         if !checkID.isEmpty {
             guard editable else { return }
             guard valid else { receiptIssue = "Preencha o título da tarefa e o nome da subtarefa antes de anexar."; return }
@@ -419,7 +476,14 @@ struct NativeTaskEditor: View {
                 receiptIssue = "Esta subtarefa mudou. Atualize a tarefa e confira o destino."
                 return
             }
-            receiptTarget = NativeReceiptTarget(task: task, checkID: checkID)
+            var target = NativeReceiptTarget(task: task, checkID: checkID)
+            if task.isNote {
+                let blocks = noteDocument
+                let index = point.flatMap { blocks.indices.contains($0.index) && blocks[$0.index].object.isEmpty ? $0.index : nil } ?? blocks.count - 1
+                let length = blocks[index].string.unicodeScalars.count
+                target.noteCursor = NativeNoteCursor(index: index, offset: min(point?.index == index ? point?.offset ?? length : length, length))
+            }
+            receiptTarget = target
         }
     }
     private func previewReceipt(_ file: NativeRecord) {

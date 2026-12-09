@@ -55,7 +55,8 @@ struct NativeReceiptTarget: Identifiable {
     var paymentID: String? = nil
     var historicalTitle: String? = nil
     var viewOnly = false
-    var quickAttach: Bool { !checkID.isEmpty && paymentID == nil && !viewOnly }
+    var noteCursor: NativeNoteCursor? = nil
+    var quickAttach: Bool { noteCursor != nil || (!checkID.isEmpty && paymentID == nil && !viewOnly) }
     var title: String { historicalTitle ?? task.checks.first { $0.id == checkID }?.title ?? task.title }
 }
 
@@ -73,6 +74,7 @@ struct NativeTaskReceipts: View {
     let target: NativeReceiptTarget
     var onFilesChanged: ([NativeRecord]) -> Void = { _ in }
     var onAttached: () -> Void = {}
+    var onNoteChanged: (JSONObject, NativeNoteCursor) -> Void = { _, _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var files: [NativeRecord] = []
     @State private var photos: [PhotosPickerItem] = []
@@ -86,6 +88,8 @@ struct NativeTaskReceipts: View {
     @State private var repeatItems: [NativePendingReceipt] = []
     @State private var repeatMessage = ""
     @State private var showRepeat = false
+    @State private var noteCursor: NativeNoteCursor?
+    @State private var noteRevision: Int?
     private var editable: Bool { store.canWrite && store.canEdit(target.task) && !working && (target.quickAttach || !loading) }
     var body: some View {
         NavigationStack {
@@ -107,7 +111,7 @@ struct NativeTaskReceipts: View {
                     Button { importing = true } label: { Label("Escolher PDFs ou arquivos", systemImage: "folder") }
                     Button { pasteReceipt() } label: { Label(target.task.isNote ? "Colar imagem" : "Colar comprovante", systemImage: "doc.on.clipboard") }
                     if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label("Tirar foto", systemImage: "camera") } }
-                } footer: { if target.quickAttach { Text("Você pode escolher vários arquivos de uma vez. O mesmo comprovante também pode ser anexado em outra parcela.") } }.disabled(!editable)
+                } footer: { if target.quickAttach && !target.task.isNote { Text("Você pode escolher vários arquivos de uma vez. O mesmo comprovante também pode ser anexado em outra parcela.") } }.disabled(!editable)
                 }
                 if !target.quickAttach {
                 Section(target.task.isNote ? "Anexos da nota" : "Comprovantes deste item") {
@@ -132,7 +136,7 @@ struct NativeTaskReceipts: View {
                     Section { Text("Arquivos e PDFs podem ter até 2 MB. Imagens maiores são reduzidas. Os anexos ficam criptografados no servidor.").font(.footnote).foregroundStyle(.secondary) }
                 }
             }.buttonStyle(.borderless)
-                .navigationTitle(target.task.isNote ? "Anexos" : target.quickAttach ? "Anexar comprovante" : "Comprovantes").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(target.task.isNote ? "Inserir na nota" : target.quickAttach ? "Anexar comprovante" : "Comprovantes").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button(target.quickAttach ? "Cancelar" : "Fechar") { dismiss() }.disabled(working) }
                 .interactiveDismissDisabled(working)
                 .task { if !target.quickAttach { await load() } }
@@ -147,7 +151,7 @@ struct NativeTaskReceipts: View {
                     }.ignoresSafeArea()
                 }
                 .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .pdf, .data], allowsMultipleSelection: true) { result in importFiles(result) }
-                .alert("Comprovante repetido", isPresented: $showRepeat) {
+                .alert(target.task.isNote ? "Arquivo repetido" : "Comprovante repetido", isPresented: $showRepeat) {
                     Button("Anexar mesmo assim") {
                         let items = repeatItems
                         repeatItems = []
@@ -156,7 +160,7 @@ struct NativeTaskReceipts: View {
                         Task { defer { working = false }; await uploadBatch(items, allowRepeat: true) }
                     }
                     Button("Não anexar", role: .cancel) { repeatItems = [] }
-                } message: { Text(repeatMessage + " Se este comprovante vale para mais de uma parcela, anexe também aqui.") }
+                } message: { Text(target.task.isNote ? repeatMessage : repeatMessage + " Se este comprovante vale para mais de uma parcela, anexe também aqui.") }
                 .onChange(of: photos) { selection in
                     guard !selection.isEmpty else { return }
                     working = true; issue = nil; status = ""
@@ -194,6 +198,7 @@ struct NativeTaskReceipts: View {
                     ?? (file.fields.text("checkId") == target.checkID && (!target.viewOnly || nativeCurrentReceipt(file, task: task)))
             }
             onFilesChanged(all)
+            if let noteCursor { onNoteChanged(details, noteCursor) }
             return true
         } catch { issue = error.localizedDescription; return false }
     }
@@ -204,9 +209,18 @@ struct NativeTaskReceipts: View {
         var payload: JSONObject = ["itemId": .string(target.task.id), "checkId": .string(target.checkID), "name": .string(item.name), "type": .string(item.type), "base64": .string(item.bytes.base64EncodedString())]
         if let id = target.paymentID { payload["paymentId"] = .string(id) }
         if allowRepeat { payload["allowRepeat"] = .bool(true) }
-        let confirmDestination = target.quickAttach && (target.task.isActive || target.task.isDone)
+        let confirmDestination = !target.task.isNote && target.quickAttach && (target.task.isActive || target.task.isDone)
         if confirmDestination { payload["revision"] = .number(Double(target.task.revision)) }
-        _ = try await store.mutate(confirmDestination ? "org_attach_receipt" : "org_attach", payload)
+        if let cursor = noteCursor ?? target.noteCursor {
+            payload["noteCursor"] = .object(cursor.fields)
+            payload["revision"] = .number(Double(noteRevision ?? target.task.revision))
+        }
+        let placed = try await store.mutate(confirmDestination ? "org_attach_receipt" : "org_attach", payload)
+        let cursor = placed.record("noteCursor")
+        if !cursor.isEmpty {
+            noteCursor = NativeNoteCursor(index: cursor.integer("index"), offset: cursor.integer("offset"))
+            noteRevision = placed.integer("revision")
+        }
     }
     /// Envia vários arquivos em sequência. Repetidos viram uma pergunta; os demais seguem normalmente.
     private func uploadBatch(_ items: [NativePendingReceipt], allowRepeat: Bool = false) async {
