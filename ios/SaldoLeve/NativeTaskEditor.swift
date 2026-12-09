@@ -592,7 +592,7 @@ struct NativeTaskEditor: View {
         if task.isNote {
             return task.title.count <= 200 && task.fields.text("body").count <= 100_000
         }
-        !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        return !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !task.fields.flag("_nativeInvalidAmount") &&
         !task.checks.contains { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.fields.flag("_nativeInvalidAmount") }
     }
