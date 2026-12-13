@@ -230,11 +230,16 @@ struct NativeTask: Codable, Identifiable, Equatable {
         note.fields["body"] = .string(([fields.text("body")] + lines).filter { !$0.isEmpty }.joined(separator: "\n"))
         return note
     }
-    static func draft(categoryID: String) -> NativeTask {
-        NativeTask(["listId": .string(categoryID), "title": .string(""), "body": .string(""), "status": .string("todo"),
+    // Categoria "Notas" (nome exato, sem acento/maiúscula) já cria o item como nota, sem passo manual.
+    static func draft(categoryID: String, categoryName: String? = nil) -> NativeTask {
+        var task = NativeTask(["listId": .string(categoryID), "title": .string(""), "body": .string(""), "status": .string("todo"),
                     "timezone": .string(TimeZone.current.identifier), "moneyMode": .string("normal"), "checklist": .array([]),
                     "repeat": .object(["frequency": .string("none"), "interval": .number(1)]), "dateRemindersEnabled": .bool(true),
                     "captureKey": .string(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())])
+        if (categoryName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "notas" {
+            task.fields["kind"] = .string("note")
+        }
+        return task
     }
 }
 enum NativeSubtaskValue {

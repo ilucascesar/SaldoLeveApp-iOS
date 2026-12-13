@@ -303,7 +303,8 @@ struct NativeTaskList: View {
     private func newTask() {
         guard store.canWrite else { return }
         guard let id = currentCategory?.canEdit == true ? currentCategory?.id : store.editableCategories.first?.id else { return }
-        var task = NativeTask.draft(categoryID: id)
+        let name = (currentCategory?.canEdit == true ? currentCategory?.name : store.editableCategories.first?.name) ?? ""
+        var task = NativeTask.draft(categoryID: id, categoryName: name)
         if let date = contextDate { task.fields["dueAt"] = .string(NativeDate.iso(date)) }
         if !tag.isEmpty { task.fields["tags"] = .array([.string(tag)]) }
         quickFocused = false; store.openedTask = task

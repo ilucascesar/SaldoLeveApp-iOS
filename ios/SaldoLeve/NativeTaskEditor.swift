@@ -263,12 +263,12 @@ struct NativeTaskEditor: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
-                        if task.id.isEmpty {
-                            Button { convertToNote() } label: { NativeChip(title: "Transformar em nota", icon: "note.text") }.disabled(!editable || saving)
-                        }
                         if !task.checks.contains(where: { $0.date != nil }) { NativeDateChip(fields: $task.fields, enabled: editable && !saving) }
                         Menu {
-                            if task.id.isEmpty { ForEach(store.editableCategories) { category in Button(category.name) { task.fields["listId"] = .string(category.id) } } }
+                            if task.id.isEmpty { ForEach(store.editableCategories) { category in Button(category.name) {
+                                task.fields["listId"] = .string(category.id)
+                                if category.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "notas" { convertToNote() }
+                            } } }
                             else {
                                 ForEach(store.editableCategories.filter { entry in entry.fields.text("ownerId") == store.user?.id && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.fields.text("ownerId") == store.user?.id }) { entry in Button(entry.name) { move(to: entry.id) } }
                             }
@@ -584,8 +584,23 @@ struct NativeTaskEditor: View {
     private var reorderSheet: some View {
         NavigationStack {
             List { ForEach(task.checks) { check in Label(check.title, systemImage: check.done ? "checkmark.circle" : "circle") }.onMove { offsets, destination in var checks = task.checks; checks.move(fromOffsets: offsets, toOffset: destination); task.fields["checklist"] = .array(checks.map { .object($0.fields) }) } }
-                .environment(\.editMode, .constant(.active)).navigationTitle("Reordenar subtarefas").navigationBarTitleDisplayMode(.inline).toolbar { Button("Pronto") { reordering = false } }
+                .environment(\.editMode, .constant(.active)).navigationTitle("Reordenar subtarefas").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItemGroup(placement: .navigationBarLeading) {
+                        Button("A → Z") { sortChecks(numeric: false) }
+                        Button("1 → 9") { sortChecks(numeric: true) }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) { Button("Pronto") { reordering = false } }
+                }
         }.presentationDetents([.medium, .large])
+    }
+    private func sortChecks(numeric: Bool) {
+        var checks = task.checks
+        checks.sort { a, b in
+            numeric ? a.title.localizedStandardCompare(b.title) == .orderedAscending
+                    : a.title.localizedCompare(b.title) == .orderedAscending
+        }
+        task.fields["checklist"] = .array(checks.map { .object($0.fields) })
     }
     private func addCheck() {
         let value = newCheck.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty else { return }
