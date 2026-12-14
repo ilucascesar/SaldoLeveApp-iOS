@@ -48,6 +48,9 @@ struct NativeTaskEditor: View {
     @State private var appearanceOptions = false
     @State private var appearanceCheck: NativeRecord?
     @State private var locationOptions = false
+    @State private var publicLinkSheet = false
+    @State private var publicLinkActive = false
+    @State private var publicLinkCreatedAt: String?
     private var locationLabel: String {
         guard let reminder = NativeLocationReminder(task.fields) else { return "Local" }
         let name = NativePlace.list(store.platform.snapshot.config).first { $0.id == reminder.placeID }?.name ?? "Local"
@@ -101,6 +104,7 @@ struct NativeTaskEditor: View {
         }
         }
         .sheet(isPresented: $privacy) { NavigationStack { NativeTaskPrivacyEditor(store: store, task: task) } }
+        .sheet(isPresented: $publicLinkSheet) { NavigationStack { NativePublicLinkSheet(store: store, taskID: task.id, active: publicLinkActive, createdAt: publicLinkCreatedAt, onChange: { active, createdAt in publicLinkActive = active; publicLinkCreatedAt = createdAt }) } }
         .onDisappear { store.relockTasks(task.id) }
     }
     private var editor: some View {
@@ -279,6 +283,9 @@ struct NativeTaskEditor: View {
                             Button { Task { if editable { addCheck();autosave?.cancel();guard newCheck.isEmpty,await commit(closing:false) else { return } };privacy = true } } label: { NativeChip(title:"Proteção",icon:"lock.shield",active:!store.taskProtection(task.id).isEmpty) }.disabled(saving || loading || !store.canWrite).accessibilityLabel("Proteção da tarefa")
                         }
                         Button { locationOptions = true } label: { NativeChip(title: locationLabel, icon: "location", active: NativeLocationReminder(task.fields) != nil) }.disabled(!editable || saving).accessibilityIdentifier("task-location")
+                        if !task.id.isEmpty && store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vaquinha" {
+                            Button { publicLinkSheet = true } label: { NativeChip(title: publicLinkActive ? "Link ativo" : "Link público", icon: "link", active: publicLinkActive) }.disabled(saving || loading || !store.canWrite)
+                        }
                     }.padding(.vertical, 3)
                 }
                 TextField("Descrição ou anotações…", text: text("body"), axis: .vertical).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2...14).disabled(!editable || loading || closing)
@@ -839,6 +846,8 @@ struct NativeTaskEditor: View {
             if !serverReady || current != baseline { adoptServer(current) }
             attachments = details.objects("attachments").map(NativeRecord.init)
             comments = details.objects("comments").map(NativeRecord.init)
+            if let link = details["publicLink"], case .object(let fields) = link { publicLinkActive = true; publicLinkCreatedAt = fields.text("createdAt") }
+            else { publicLinkActive = false; publicLinkCreatedAt = nil }
         } catch {
             guard !NativeRequestError.isCancellation(error) else { return }
             if store.noteConnectionFailure(error) { connectionLost() }
@@ -895,6 +904,72 @@ struct NativeTaskEditor: View {
                     } catch { failure = error.localizedDescription }
                 } }.disabled(!store.canWrite || comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
             }
+        }
+    }
+}
+
+// Link público de uma tarefa Vaquinha: quem abre o link marca, edita, adiciona e exclui
+// subtarefas e informa valores só nessa tarefa, sem conta. Um link por vez (gerar outro encerra o anterior).
+@MainActor
+private struct NativePublicLinkSheet: View {
+    @ObservedObject var store: NativeStore
+    let taskID: String
+    @State var active: Bool
+    @State var createdAt: String?
+    let onChange: (Bool, String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var issue: String?
+    @State private var link: URL?
+
+    var body: some View {
+        Form {
+            if let link {
+                Section {
+                    Text(link.absoluteString).font(.footnote).textSelection(.enabled)
+                    ShareLink(item: link) { Label("Compartilhar link", systemImage: "square.and.arrow.up") }
+                    Button { UIPasteboard.general.string = link.absoluteString } label: { Label("Copiar link", systemImage: "doc.on.doc") }
+                } footer: { Text("Envie este link para quem vai participar.") }
+            } else if active {
+                Section {
+                    if let createdAt, let date = NativeDate.parse(createdAt) { Text("Link ativo desde " + date.formatted(.dateTime.locale(Locale(identifier: "pt_BR")).day().month().year().hour().minute())).foregroundStyle(.secondary) }
+                    Button(role: .destructive) { revoke() } label: { Label("Encerrar link", systemImage: "link.badge.minus") }.disabled(busy)
+                } footer: { Text("Quem tiver este link pode marcar, editar, adicionar e excluir subtarefas e informar valores só nesta tarefa.") }
+            } else {
+                Section {
+                    Button { create() } label: { Label("Gerar link", systemImage: "link") }.disabled(busy)
+                } footer: { Text("Gere um link para que outra pessoa marque, edite, adicione e exclua subtarefas e informe valores só nesta tarefa, sem precisar de conta.") }
+            }
+            if let issue { Text(issue).foregroundStyle(.red).font(.footnote) }
+        }
+        .navigationTitle("Link público").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+    }
+    private func create() {
+        Task {
+            busy = true; issue = nil
+            defer { busy = false }
+            do {
+                let result = try await store.mutate("org_public_link_create", ["id": .string(taskID)])
+                let token = result.text("token")
+                let base = store.api.address.home.deletingLastPathComponent().appendingPathComponent("vaquinha.php")
+                var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)
+                parts?.queryItems = [URLQueryItem(name: "t", value: token)]
+                link = parts?.url
+                active = true; createdAt = result.text("createdAt")
+                onChange(true, createdAt)
+            } catch { issue = error.localizedDescription }
+        }
+    }
+    private func revoke() {
+        Task {
+            busy = true; issue = nil
+            defer { busy = false }
+            do {
+                _ = try await store.mutate("org_public_link_revoke", ["id": .string(taskID)])
+                active = false; createdAt = nil; link = nil
+                onChange(false, nil)
+            } catch { issue = error.localizedDescription }
         }
     }
 }
