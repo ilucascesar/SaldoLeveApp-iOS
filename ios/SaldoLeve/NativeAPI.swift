@@ -182,7 +182,7 @@ final class NativeAPI {
         return result.flag("current")
     }
     func post(action: String, body: JSONObject) async throws -> JSONObject {
-        let changesData = !["closure_detail", "org_duplicates", "smart_preview"].contains(action)
+        let changesData = !["closure_detail", "org_duplicates", "smart_preview", "sharing_lookup"].contains(action)
             && !(action == "org_task_protection" && body.text("operation") == "unlock")
         do { return try await submit(action: action, body: body, changesData: changesData) }
         catch { if changesData { onWriteFailure?(error) }; throw error }

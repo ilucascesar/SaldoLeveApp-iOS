@@ -57,6 +57,18 @@ struct NativeFinanceExpenseDetail: View {
                         Button("Informar ou atualizar fatura") { route = .init(kind: "invoice", fields: expense) }.disabled(!finance.canWrite)
                         Button("Lançar fatura (PDF)") { route = .init(kind: "invoiceFlow", fields: expense) }.disabled(!finance.canWrite)
                     }
+                } else {
+                    Section("Total de \(NativeFinanceFormat.month(data.month))") {
+                        LabeledContent("Total informado", value: data.invoice(expenseID).map { NativeFinanceFormat.money($0.decimal("total")) } ?? "Não informado")
+                        Button("Informar total") { route = .init(kind: "invoice", fields: expense) }.disabled(!finance.canWrite)
+                    }
+                }
+                if !expense.objects("pendingParticipants").isEmpty {
+                    Section("Convites pendentes") {
+                        ForEach(expense.objects("pendingParticipants").map(NativeRecord.init)) { user in
+                            Text(user.fields.text("name") + " · " + user.fields.decimal("percent").formatted() + "% · aguardando aceite").font(.subheadline)
+                        }
+                    }
                 }
                 if !data.active.record("paymentChanges").record(expenseID).isEmpty {
                     Section("Valor alterado após pagamento") {
@@ -106,6 +118,7 @@ struct NativeExpenseEditor: View {
     @State private var shared = false
     @State private var selected = Set<String>()
     @State private var shares: [String: String] = [:]
+    @State private var recipientNames: [String: String] = [:]
     @State private var issue: String?
     @Environment(\.dismiss) private var dismiss
     private var ownerID: String { finance.parent.user?.id ?? "" }
@@ -120,15 +133,18 @@ struct NativeExpenseEditor: View {
                 Section {
                     Toggle("Compartilhar despesa", isOn: $shared)
                     if shared {
-                        ForEach(finance.snapshot.users.filter { $0.text("id") != ownerID }.map(NativeRecord.init)) { user in
-                            Toggle(user.fields.text("name"), isOn: Binding(get: { selected.contains(user.id) }, set: { enabled in if enabled { selected.insert(user.id) } else { selected.remove(user.id) }; equalShares() }))
+                        NativeSharingLoginField(api: finance.parent.api) { user in
+                            selected.insert(user.text("id")); recipientNames[user.text("id")] = user.text("name"); equalShares()
+                        }
+                        ForEach(selected.sorted(), id: \.self) { id in
+                            HStack { Text(recipientNames[id] ?? "Usuário"); Spacer(); Button("Remover", role: .destructive) { selected.remove(id); equalShares() } }
                         }
                     }
-                } footer: { Text("As pessoas selecionadas poderão consultar e registrar lançamentos nesta despesa, como no sistema web.") }
+                } footer: { Text("O convite precisa ser aceito antes de dar acesso e incluir valores na conta da outra pessoa.") }
                 if shared {
                     Section("Divisão em percentuais") {
                         ForEach(ids, id: \.self) { id in
-                            HStack { Text(finance.snapshot.users.first { $0.text("id") == id }?.text("name") ?? "Você"); Spacer(); TextField("%", text: Binding(get: { shares[id] ?? "0" }, set: { shares[id] = $0 })).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80); Text("%") }
+                            HStack { Text(id == ownerID ? "Você" : recipientNames[id] ?? "Usuário"); Spacer(); TextField("%", text: Binding(get: { shares[id] ?? "0" }, set: { shares[id] = $0 })).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80); Text("%") }
                         }
                         Button("Dividir igualmente") { equalShares() }
                         Text("A soma deve ser exatamente 100%.").font(.footnote).foregroundStyle(.secondary)
@@ -137,7 +153,12 @@ struct NativeExpenseEditor: View {
                 if let issue { Section { Text(issue).foregroundStyle(.red) } }
             }.disabled(!finance.canWrite).navigationTitle(original.text("id").isEmpty ? "Nova despesa" : "Editar despesa").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(finance.busy) }; ToolbarItem(placement: .confirmationAction) { Button("Salvar") { save() }.disabled(!finance.canWrite || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (shared && selected.isEmpty)) } }
-                .onAppear { name = original.text("name"); type = original.text("type").isEmpty ? "card" : original.text("type"); shared = original.flag("shared"); selected = Set(original["sharedWith"]?.array.map(\.string).filter { $0 != ownerID } ?? []); for user in original.objects("participants") { shares[user.text("id")] = NativeFinanceFormat.input(user.decimal("percent")) }; if shares.isEmpty { equalShares() } }
+                .onAppear {
+                    name = original.text("name"); type = original.text("type").isEmpty ? "card" : original.text("type"); shared = original.flag("shared"); selected = Set(original["sharedWith"]?.array.map(\.string).filter { $0 != ownerID } ?? [])
+                    for user in original.objects("participants") + original.objects("pendingParticipants") { recipientNames[user.text("id")] = user.text("name"); shares[user.text("id")] = NativeFinanceFormat.input(user.decimal("percent")) }
+                    for (id, value) in original.record("requestedShares") { shares[id] = NativeFinanceFormat.input(value.number ?? 0) }
+                    if shares.isEmpty { equalShares() }
+                }
         }.interactiveDismissDisabled(finance.busy)
             .onReceive(finance.parent.$connectionProblem) { if $0 { dismiss() } }
     }

@@ -51,7 +51,12 @@ struct NativeCategoryEditor: View {
                     }.padding(.vertical, 8)
                 }
                 Section("Compartilhar categoria") {
-                    ForEach(store.snapshot.users.filter { $0.text("id") != store.user?.id }.map(NativeRecord.init)) { user in
+                    NativeSharingLoginField(api: store.api) { user in
+                        var members = fields.objects("members")
+                        if !members.contains(where: { $0.text("id") == user.text("id") }) { var member = user; member["role"] = .string("editor"); member["pending"] = .bool(true); members.append(member) }
+                        fields["members"] = .array(members.map(JSONValue.object))
+                    }
+                    ForEach(fields.objects("members").map(NativeRecord.init)) { user in
                         let pending = fields.objects("members").first { $0.text("id") == user.id }?.flag("pending") ?? false
                         Toggle(user.fields.text("name") + (pending ? " · convite pendente" : ""), isOn: Binding(get: { fields.objects("members").contains { $0.text("id") == user.id } }, set: { enabled in
                             var members = fields.objects("members").filter { $0.text("id") != user.id }
@@ -61,6 +66,7 @@ struct NativeCategoryEditor: View {
                             Picker("Permissão", selection: Binding(get: { fields.objects("members").first { $0.text("id") == user.id }?.text("role") ?? "editor" }, set: { role in fields["members"] = .array(fields.objects("members").map { member in var value = member; if member.text("id") == user.id { value["role"] = .string(role) }; return .object(value) }) })) { Text("Pode editar").tag("editor"); Text("Somente leitura").tag("viewer") }.font(.caption)
                         }
                     }
+                    Text("O acesso começa depois que a pessoa aceitar o convite.").font(.caption).foregroundStyle(.secondary)
                 }
                 if original != nil {
                     Section { Toggle("Arquivar categoria", isOn: Binding(get: { fields.flag("archived") }, set: { fields["archived"] = .bool($0) })); Button("Excluir categoria", role: .destructive) { deleting = true } }

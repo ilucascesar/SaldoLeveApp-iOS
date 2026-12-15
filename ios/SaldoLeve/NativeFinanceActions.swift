@@ -15,7 +15,8 @@ struct NativeFinanceActionForm: View {
     @Environment(\.dismiss) private var dismiss
     private var data: NativeFinanceSnapshot { finance.snapshot }
     private var calculation: JSONObject { data.transactionCalculation(route.fields.text("id")) }
-    private var title: String { ["income": "Renda do mês", "invoice": "Informar fatura", "settle": "Quitar parcelamento", "fixed": "Cobrança fixa", "fixedAmount": "Valor deste mês", "close": "Fechar mês"][route.kind] ?? "SaldoLeve" }
+    private var isCard: Bool { route.fields.text("type") == "card" }
+    private var title: String { ["income": "Renda do mês", "invoice": isCard ? "Informar fatura" : "Informar total", "settle": "Quitar parcelamento", "fixed": "Cobrança fixa", "fixedAmount": "Valor deste mês", "close": "Fechar mês"][route.kind] ?? "SaldoLeve" }
     private var hasIncome: Bool { data.fields.objects("incomes").contains { $0.text("month") == data.month } }
     var body: some View {
         NavigationStack {
@@ -25,11 +26,13 @@ struct NativeFinanceActionForm: View {
                     Section { TextField("Renda deste mês", text: $amount).keyboardType(.decimalPad) } footer: { Text("O saldo usa sua renda menos sua parte nas despesas, calculada pelo servidor.") }
                 } else if route.kind == "invoice" {
                     Section(route.fields.text("name")) {
-                        TextField("Valor total da fatura", text: $amount).keyboardType(.decimalPad)
+                        TextField("Total do mês", text: $amount).keyboardType(.decimalPad)
+                        if isCard {
                         LabeledContent("Parcelas do mês", value: NativeFinanceFormat.money(data.expenseCalculation(route.fields.text("id")).decimal("installments")))
                         if let cents = NativeDate.cents(amount) { LabeledContent("Outros gastos", value: NativeFinanceFormat.money(max(0, Double(cents) / 100 - data.expenseCalculation(route.fields.text("id")).decimal("installments")))) }
+                        }
                     }
-                    Text("A fatura informada passa a ser o total do cartão neste mês, como no web.").font(.footnote).foregroundStyle(.secondary)
+                    Text("O valor informado será o total desta despesa no mês. Os lançamentos continuam no histórico.").font(.footnote).foregroundStyle(.secondary)
                 } else if route.kind == "settle" {
                     Section(route.fields.text("desc")) {
                         LabeledContent("Parcela deste mês", value: NativeFinanceFormat.money(calculation.decimal("activeValue")))
@@ -94,7 +97,7 @@ struct NativeFinanceActionForm: View {
             let action: String; var body: JSONObject = [:]
             switch route.kind {
             case "income": action = "save_income"; body["amount"] = .number(try NativeFinanceFormat.amount(amount, allowZero: true))
-            case "invoice": action = "save_invoice"; body = ["expenseId": route.fields["id"] ?? .string(""), "total": .number(try NativeFinanceFormat.amount(amount)), "version": .string(baseVersion), "month": .string(baseMonth)]
+            case "invoice": action = "save_invoice"; body = ["expenseId": route.fields["id"] ?? .string(""), "total": .number(try NativeFinanceFormat.amount(amount, allowZero: true)), "version": .string(baseVersion), "month": .string(baseMonth)]
             case "settle":
                 let paid = try NativeFinanceFormat.amount(amount)
                 guard paid <= calculation.decimal("remainingValueAfterActive") + 0.009 else { throw NativeFailure("O valor não pode superar o saldo futuro.") }

@@ -39,6 +39,7 @@ struct NativeFinanceScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: layout.spacing) {
                     if layout.showMonth { monthHeader }
+                    NativeExpenseInvitations(finance: finance)
                     if section == .dashboard { dashboard }
                     else if section == .transactions { transactionContent }
                     else { expenseContent }
@@ -330,7 +331,7 @@ struct NativeWebExpenseCard: View {
     @ViewBuilder private var actions: some View {
         Button { open("detail") } label: { Label("Abrir detalhes", systemImage: "info.circle") }
         Button { route = .init(kind: "transaction", fields: ["expenseId": .string(expenseID)]) } label: { Label("Novo gasto", systemImage: "plus") }.disabled(!finance.canWrite)
-        if e.text("type") == "card" { Button { open("invoice") } label: { Label("Informar fatura", systemImage: "creditcard") }.disabled(!finance.canWrite) }
+        Button { open("invoice") } label: { Label(e.text("type") == "card" ? "Informar fatura" : "Informar total", systemImage: "creditcard") }.disabled(!finance.canWrite)
         Button { pay() } label: { Label(e.flag("shared") ? "Registrar pagamento" : data.paid(expenseID) ? "Reabrir pagamento" : "Marcar como paga", systemImage: "checkmark.circle") }.disabled(!finance.canWrite)
         Button { open("payments") } label: { Label("Pagamentos e divisão", systemImage: "person.2") }
         Button { open("expense") } label: { Label("Editar despesa", systemImage: "pencil") }.disabled(!finance.canWrite)
