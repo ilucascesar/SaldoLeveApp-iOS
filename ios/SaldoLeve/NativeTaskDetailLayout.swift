@@ -258,6 +258,17 @@ struct NativeTaskPendingAmount: View {
     }
 }
 
+struct NativeTaskReceivedAmount: View {
+    let amount: Double
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Total recebido").foregroundStyle(.secondary)
+            Text(NativeDate.money(amount)).fontWeight(.semibold).monospacedDigit().foregroundStyle(.green)
+        }.font(.footnote).accessibilityElement(children: .combine)
+            .accessibilityIdentifier("task-received-amount")
+    }
+}
+
 // The first group may also show the overall progress bar.
 struct NativeTaskDetailGroupHeader: View {
     let group: NativeTaskDetailGroup

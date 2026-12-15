@@ -77,6 +77,7 @@ struct NativeTaskEditor: View {
     @State private var installmentGenerator = false
     @State private var installmentSelection: NativeInstallmentSelection?
     @State private var collapsedGroups: Set<String>
+    @State private var checkSearch = ""
     init(store: NativeStore, original: NativeTask) {
         self.store = store; self.original = original
         let current = store.snapshot.items.first(where: { $0.id == original.id }) ?? original
@@ -88,6 +89,8 @@ struct NativeTaskEditor: View {
     private var detailLayout: NativeLayoutPreferences { store.layout.forTask(task) }
     private var taskLocked: Bool { store.taskLocked(task.id) }
     private var editable: Bool { !taskLocked && serverReady && store.networkAvailable && !store.offline && !store.needsSync && !reloading && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.canEdit == true && task.status != "trashed" }
+    // Categoria "Vaquinha" (nome exato): libera o total recebido e a busca nas subtarefas.
+    private var isVaquinha: Bool { !task.id.isEmpty && store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vaquinha" }
     private var repeating: Binding<Bool> {
         Binding(get: { task.fields["repeat"]?.object.text("frequency") == "monthly" }, set: { value in
             task.fields["repeat"] = .object(["frequency": .string(value ? "monthly" : "none"), "interval": .number(1)])
@@ -291,6 +294,7 @@ struct NativeTaskEditor: View {
                 }
                 TextField("Descrição ou anotações…", text: text("body"), axis: .vertical).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2...14).disabled(!editable || loading || closing)
                 if let pending = task.pendingAmount { NativeTaskPendingAmount(amount: pending) }
+                if isVaquinha, let received = task.receivedAmount { NativeTaskReceivedAmount(amount: received) }
                 }
                 if let syncNotice {
                     VStack(alignment: .leading, spacing: 8) {
@@ -589,7 +593,25 @@ struct NativeTaskEditor: View {
         let checks = task.checks
         let legacyValues = checks.contains(where: task.usesManualPayment)
         let receipts = Dictionary(grouping: attachments.filter { nativeCurrentReceipt($0, task: task) }) { $0.fields.text("checkId") }
-        NativeTaskChecklist(checks: checks, money: legacyValues, receive: task.moneyMode == "receive", layout: detailLayout, taskID:task.id, frequency: task.fields.record("repeat").text("frequency"), collapsed: collapsedGroups, toggle: { id in
+        if isVaquinha && checks.count > 1 {
+            Section {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Buscar nas subtarefas", text: $checkSearch)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !checkSearch.isEmpty {
+                        Button { checkSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .accessibilityLabel("Limpar busca")
+                    }
+                }
+            }.listRowSeparator(.hidden)
+        }
+        let needle = isVaquinha ? checkSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let filtered = needle.isEmpty ? checks : checks.filter { "\($0.title) \($0.fields.text("note"))".localizedStandardContains(needle) }
+        if !needle.isEmpty && filtered.isEmpty {
+            Text("Nenhuma subtarefa encontrada.").foregroundStyle(.secondary).font(.footnote).listRowSeparator(.hidden)
+        }
+        NativeTaskChecklist(checks: filtered, money: legacyValues, receive: task.moneyMode == "receive", layout: detailLayout, taskID:task.id, frequency: task.fields.record("repeat").text("frequency"), collapsed: collapsedGroups, toggle: { id in
             withAnimation(.easeInOut(duration: 0.2)) { if collapsedGroups.contains(id) { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) } }
         }) { check, presentation in checkRow(check, presentation: presentation, receipts: receipts[check.id] ?? [], legacyValues: legacyValues) }
         if editable {

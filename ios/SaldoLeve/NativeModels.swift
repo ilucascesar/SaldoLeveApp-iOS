@@ -388,6 +388,14 @@ extension NativeTask {
         }
         return total
     }
+    // Só a Vaquinha mostra "recebido": soma do que já foi marcado, com o valor pago quando informado.
+    var receivedAmount: Double? {
+        var total: Double?
+        for check in checks where check.done {
+            if let value = check.fields["paidAmountCents"]?.number ?? check.amount { total = (total ?? 0) + value }
+        }
+        return total
+    }
     func isOverdue(now: Date = Date(), calendar: Calendar = .current) -> Bool {
         guard isActive, let date = listDate else { return false }
         let midnight = calendar.component(.hour, from: date) == 0 && calendar.component(.minute, from: date) == 0
