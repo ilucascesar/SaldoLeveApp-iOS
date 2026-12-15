@@ -7,7 +7,7 @@ struct NativeNoteFocus {
 }
 
 enum NativeNoteFormat: String, CaseIterable, Identifiable {
-    case bold, italic, numbered, bullets, smaller, larger
+    case bold, italic, numbered, bullets, smaller, larger, separator
     var id: Self { self }
     var icon: String {
         switch self {
@@ -17,6 +17,7 @@ enum NativeNoteFormat: String, CaseIterable, Identifiable {
         case .bullets: return "list.bullet"
         case .smaller: return "textformat.size.smaller"
         case .larger: return "textformat.size.larger"
+        case .separator: return "minus"
         }
     }
     var title: String {
@@ -27,6 +28,7 @@ enum NativeNoteFormat: String, CaseIterable, Identifiable {
         case .bullets: return "Lista com marcadores"
         case .smaller: return "Diminuir texto"
         case .larger: return "Aumentar texto"
+        case .separator: return "Separador"
         }
     }
 }
@@ -252,6 +254,21 @@ struct NativeNoteText: UIViewRepresentable {
         guard let width = proposal.width else { return nil }
         let content = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         return CGSize(width: width, height: max(26, content.height))
+    }
+}
+
+// Separador horizontal dentro da nota: só organização visual, sem ligação com o servidor.
+struct NativeNoteSeparatorRow: View {
+    let editable: Bool
+    let remove: () -> Void
+    var body: some View {
+        HStack {
+            Rectangle().fill(.secondary.opacity(0.3)).frame(height: 1)
+            if editable {
+                Button(action: remove) { Image(systemName: "trash").foregroundStyle(.secondary) }
+                    .accessibilityLabel("Excluir separador")
+            }
+        }
     }
 }
 

@@ -158,6 +158,7 @@ enum NativeNoteDocument {
                 let index = document.count - 1
                 document[index] = .string(document[index].string + text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
             }
+            else if block.object["separator"]?.bool == true { document += [block, .string("")] }
             else if let id = block.object["fileId"]?.string, seen.insert(id).inserted { document += [block, .string("")] }
         }
         for id in fileIDs where seen.insert(id).inserted { document += [.object(["fileId": .string(id)]), .string("")] }

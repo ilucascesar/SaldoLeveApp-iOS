@@ -345,7 +345,8 @@ struct NativeTaskEditor: View {
             }
             if editable {
                 NativeNoteToolbar { action in
-                    noteFormatRequest = NativeNoteFormatRequest(action: action, index: noteCursor?.index ?? 0)
+                    if action == .separator { insertNoteSeparator() }
+                    else { noteFormatRequest = NativeNoteFormatRequest(action: action, index: noteCursor?.index ?? 0) }
                 }.disabled(loading || closing)
             }
             noteDocumentView
@@ -370,6 +371,8 @@ struct NativeTaskEditor: View {
                             }
                         }.frame(minHeight: 26)
                     }
+                } else if blocks[index].object["separator"]?.bool == true {
+                    NativeNoteSeparatorRow(editable: editable) { removeNoteSeparator(at: index) }
                 } else if let file = attachments.first(where: { $0.id == blocks[index].object.text("fileId") }) {
                     NativeNoteMedia(api: store.api, file: file) { previewReceipt(file) }
                         .contextMenu {
@@ -396,6 +399,67 @@ struct NativeTaskEditor: View {
             task.fields["noteFormatting"] = .array(formatting.sorted { $0.integer("index") < $1.integer("index") }.map(JSONValue.object))
             task.fields["body"] = .string(NativeNoteDocument.text(blocks))
         })
+    }
+    // Separador: quebra o bloco de texto do cursor em dois, com uma linha entre eles, só pra organização visual.
+    private func insertNoteSeparator() {
+        guard let cursor = noteCursor else { return }
+        var blocks = noteDocument
+        guard blocks.indices.contains(cursor.index), case .string(let text) = blocks[cursor.index] else { return }
+        let runs = NativeNoteDocument.runs(task.fields, index: cursor.index, text: text)
+        let offset = min(cursor.offset, text.unicodeScalars.count)
+        var before: [NativeNoteRun] = [], after: [NativeNoteRun] = []
+        var consumed = 0
+        for run in runs {
+            let scalars = Array(run.text.unicodeScalars)
+            if consumed >= offset { after.append(run) }
+            else if consumed + scalars.count <= offset { before.append(run) }
+            else {
+                let cut = offset - consumed
+                var head = run; head.text = String(String.UnicodeScalarView(scalars[0..<cut]))
+                var tail = run; tail.text = String(String.UnicodeScalarView(scalars[cut...]))
+                if !head.text.isEmpty { before.append(head) }
+                if !tail.text.isEmpty { after.append(tail) }
+            }
+            consumed += scalars.count
+        }
+        blocks[cursor.index] = .string(before.map(\.text).joined())
+        blocks.insert(contentsOf: [.object(["separator": .bool(true)]), .string(after.map(\.text).joined())], at: cursor.index + 1)
+        var formatting = task.fields.objects("noteFormatting").filter { $0.integer("index") != cursor.index }
+            .map { entry -> JSONObject in
+                var updated = entry
+                let idx = entry.integer("index")
+                if idx > cursor.index { updated["index"] = .number(Double(idx + 2)) }
+                return updated
+            }
+        if before.contains(where: \.styled) { formatting.append(["index": .number(Double(cursor.index)), "runs": .array(before.map { .object($0.fields) })]) }
+        if after.contains(where: \.styled) { formatting.append(["index": .number(Double(cursor.index + 2)), "runs": .array(after.map { .object($0.fields) })]) }
+        task.fields["noteBlocks"] = .array(blocks)
+        task.fields["noteFormatting"] = .array(formatting.sorted { $0.integer("index") < $1.integer("index") }.map(JSONValue.object))
+        task.fields["body"] = .string(NativeNoteDocument.text(blocks))
+        let next = NativeNoteCursor(index: cursor.index + 2, offset: 0)
+        noteCursor = next
+        noteFocus = NativeNoteFocus(cursor: next)
+    }
+    private func removeNoteSeparator(at index: Int) {
+        var blocks = noteDocument
+        guard index > 0, index + 1 < blocks.count, case .string(let beforeText) = blocks[index - 1], case .string(let afterText) = blocks[index + 1] else { return }
+        let beforeRuns = NativeNoteDocument.runs(task.fields, index: index - 1, text: beforeText)
+        let afterRuns = NativeNoteDocument.runs(task.fields, index: index + 1, text: afterText)
+        blocks[index - 1] = .string(beforeText + afterText)
+        blocks.removeSubrange(index...(index + 1))
+        var formatting = task.fields.objects("noteFormatting").filter { $0.integer("index") != index - 1 && $0.integer("index") != index + 1 }
+            .map { entry -> JSONObject in
+                var updated = entry
+                let idx = entry.integer("index")
+                if idx > index + 1 { updated["index"] = .number(Double(idx - 2)) }
+                return updated
+            }
+        let merged = beforeRuns + afterRuns
+        if merged.contains(where: \.styled) { formatting.append(["index": .number(Double(index - 1)), "runs": .array(merged.map { .object($0.fields) })]) }
+        task.fields["noteBlocks"] = .array(blocks)
+        task.fields["noteFormatting"] = .array(formatting.sorted { $0.integer("index") < $1.integer("index") }.map(JSONValue.object))
+        task.fields["body"] = .string(NativeNoteDocument.text(blocks))
+        noteCursor = NativeNoteCursor(index: index - 1, offset: beforeText.unicodeScalars.count)
     }
     private func removeNoteFile(_ file: NativeRecord) {
         Task {
