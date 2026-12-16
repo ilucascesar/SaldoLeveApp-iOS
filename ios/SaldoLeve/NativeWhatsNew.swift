@@ -69,5 +69,6 @@ struct NativeWhatsNewView: View {
 }
 
 enum NativeRelease {
+    static let announcementsEnabled = false
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 }

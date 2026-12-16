@@ -71,7 +71,8 @@ struct NativeSettingsView: View {
         ("Sua conta", [.account, .whatsNew, .about])
     ]
     private func matches(_ page: NativeSettingsPage) -> Bool {
-        search.isEmpty || (page.title + " " + page.keywords).localizedStandardContains(search)
+        guard page != .whatsNew || NativeRelease.announcementsEnabled else { return false }
+        return search.isEmpty || (page.title + " " + page.keywords).localizedStandardContains(search)
     }
     var body: some View {
         NavigationStack(path: $path) {

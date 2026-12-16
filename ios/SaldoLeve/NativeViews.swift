@@ -156,6 +156,7 @@ struct NativeRootView: View {
         return user.id + ":" + NativeRelease.version
     }
     private func checkRelease() async {
+        guard NativeRelease.announcementsEnabled else { return }
         let key = releaseCheckKey
         guard !key.isEmpty, key != checkedRelease else { return }
         do {

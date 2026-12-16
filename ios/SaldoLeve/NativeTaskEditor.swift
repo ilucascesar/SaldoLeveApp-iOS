@@ -90,6 +90,7 @@ struct NativeTaskEditor: View {
     private var taskLocked: Bool { store.taskLocked(task.id) }
     private var editable: Bool { !taskLocked && serverReady && store.networkAvailable && !store.offline && !store.needsSync && !reloading && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.canEdit == true && task.status != "trashed" }
     // Categoria "Vaquinha" (nome exato): libera o total recebido e a busca nas subtarefas.
+    private var isFinancing: Bool { ["financiamento", "financiamentos"].contains(store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
     private var isVaquinha: Bool { !task.id.isEmpty && store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vaquinha" }
     private var repeating: Binding<Bool> {
         Binding(get: { task.fields["repeat"]?.object.text("frequency") == "monthly" }, set: { value in
@@ -305,7 +306,7 @@ struct NativeTaskEditor: View {
                 }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
             if !task.isNote {
-                checklistSection
+                if isFinancing { NativeTaskFinancing(store: store, task: $task, editable: editable) } else { checklistSection }
                 if showComments || !comments.isEmpty { commentsSection }
             }
         }
@@ -780,7 +781,7 @@ struct NativeTaskEditor: View {
             return task.title.count <= 200 && task.fields.text("body").count <= 100_000
         }
         return !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !task.fields.flag("_nativeInvalidAmount") &&
+        !task.fields.flag("_nativeInvalidAmount") && !task.fields.flag("_nativeFinancingInvalid") &&
         !task.checks.contains { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.fields.flag("_nativeInvalidAmount") }
     }
     private func close() {

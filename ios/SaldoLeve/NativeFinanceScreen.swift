@@ -52,7 +52,7 @@ struct NativeFinanceScreen: View {
                 .toolbar { toolbar }
                 .sheet(item: $route) { NativeFinanceModal(finance: finance, route: $0) }
                 .task(id: store.starting) { if !store.starting && finance.needsSync { await finance.refresh() } }
-                .onAppear { if !initialized { status = layout.expenseDefaultFilter; initialized = true } }
+                .onAppear { if !initialized { status = section == .expenses ? "active" : layout.expenseDefaultFilter; initialized = true } }
                 .onChange(of: scenePhase) { phase in
                     if phase == .active && (store.section == section || secondary) && !store.isPreview && !finance.busy && (finance.needsSync || Date().timeIntervalSince(finance.syncedAt ?? .distantPast) > 15) { Task { await finance.refresh() } }
                 }

@@ -41,7 +41,7 @@ struct NativeTaskConflict: Identifiable {
 struct NativeTaskMerge {
     var task: NativeTask
     var conflicts: [NativeTaskConflict] = []
-    static let taskKeys = ["kind", "title", "body", "noteBlocks", "noteFormatting", "status", "dueAt", "startAt", "sortOrder", "assignedTo", "tags", "pinned", "important", "urgent", "timezone", "section", "repeat", "reminderOffsets", "overdueMinutes", "dateRemindersEnabled", "moneyMode", "amountCents", "variableAmount", "weekendAdvance", "pausedUntil"]
+    static let taskKeys = ["financing", "kind", "title", "body", "noteBlocks", "noteFormatting", "status", "dueAt", "startAt", "sortOrder", "assignedTo", "tags", "pinned", "important", "urgent", "timezone", "section", "repeat", "reminderOffsets", "overdueMinutes", "dateRemindersEnabled", "moneyMode", "amountCents", "variableAmount", "weekendAdvance", "pausedUntil"]
     static let checkKeys = ["text", "done", "remindAt", "repeatMonthly", "amountCents", "paidAmountCents", "variableAmount", "pausedUntil"]
     private static let moneyKeys: Set<String> = ["done", "amountCents", "paidAmountCents"]
     private static func equal(_ a: JSONValue?, _ b: JSONValue?) -> Bool { (a ?? .null) == (b ?? .null) }
@@ -108,7 +108,7 @@ struct NativeTaskMerge {
         task.fields["checklist"] = .array(order.compactMap { checks[$0].map(JSONValue.object) })
     }
     private static func label(_ key: String) -> String {
-        ["title": "Título", "body": "Descrição", "text": "Texto", "done": "Concluída / paga", "status": "Situação", "amountCents": "Valor original", "paidAmountCents": "Valor pago", "dueAt": "Data", "remindAt": "Data", "repeat": "Repetição" ][key] ?? key
+        ["financing": "Financiamento", "title": "Título", "body": "Descrição", "text": "Texto", "done": "Concluída / paga", "status": "Situação", "amountCents": "Valor original", "paidAmountCents": "Valor pago", "dueAt": "Data", "remindAt": "Data", "repeat": "Repetição" ][key] ?? key
     }
 }
 
