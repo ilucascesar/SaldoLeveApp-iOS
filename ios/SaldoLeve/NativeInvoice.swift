@@ -128,7 +128,7 @@ final class NativeInvoiceReader: NSObject, WKNavigationDelegate {
 
     /// Devolve {status: ok|password|wrongPassword|error, text, statement, message}.
     func read(_ pdf: Data, password: String?, fileName: String) async throws -> JSONObject {
-        guard pdf.count <= NativeInvoiceLimits.maxBytes else { throw NativeFailure("O PDF passa de 15 MB. Baixe de novo a fatura no app do banco.") }
+        _ = try NativeInvoiceFile.format(pdf, name: fileName)
         try await prepare()
         let ready = try await call("return await window.slReaderReady;", [:])
         guard (ready as? Bool) == true else { throw NativeFailure("O leitor de faturas não carregou. Confira a conexão e atualize o servidor.") }
@@ -189,12 +189,13 @@ struct NativeInvoiceFlow: View {
     @State private var message: String?
     @State private var issue: String?
     @State private var started = false
+    @State private var totalInput = ""
 
     private var total: Double { statement?.decimal("total") ?? 0 }
     private var dueMonth: String { NativeInvoiceText.dueMonth(statement?.text("dueDate") ?? "") }
     private func matches(_ item: NativeInvoiceMonth) -> Bool { abs(item.value - total) < 0.05 }
     private var selected: NativeInvoiceMonth? { months.first { $0.month == month } }
-    private var canSave: Bool { statement != nil && !working && (selected.map(matches) ?? false) }
+    private var canSave: Bool { statement != nil && statement?["totalKnown"] != .bool(false) && !working && (selected.map(matches) ?? false) }
 
     var body: some View {
         Group {
@@ -214,20 +215,28 @@ struct NativeInvoiceFlow: View {
             if working { Section { ProgressView("Aguarde…") } }
             if let issue { Section { Text(issue).foregroundStyle(.red) } }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType.pdf]) { result in handlePicked(result) }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .commaSeparatedText, UTType(filenameExtension: "ofx") ?? UTType(importedAs: "org.ofx.ofx", conformingTo: .text)]) { result in handlePicked(result) }
+        .onChange(of: totalInput) { value in
+            guard var read = statement, read.text("sourceFormat") != "pdf", !read.text("sourceFormat").isEmpty else { return }
+            let clean = value.trimmingCharacters(in: .whitespaces)
+            let valid = clean.range(of: #"^\d+(?:[,.]\d{1,2})?$"#, options: .regularExpression) != nil
+            read["totalKnown"] = .bool(valid)
+            read["total"] = .number(valid ? Double(clean.replacingOccurrences(of: ",", with: ".")) ?? 0 : 0)
+            statement = read
+        }
         .task { await start() }
     }
 
     private var fileSection: some View {
-        Section("Fatura em PDF") {
+        Section("Fatura em PDF, CSV ou OFX") {
             if let data {
                 Label(name.isEmpty ? "fatura.pdf" : name, systemImage: "doc.richtext").lineLimit(2)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Escolha o PDF da fatura. Ele é lido neste aparelho e não é guardado.").font(.footnote).foregroundStyle(.secondary)
+                Text("Escolha a fatura em PDF, CSV ou OFX. CSV e OFX são lidos neste aparelho, sem IA.").font(.footnote).foregroundStyle(.secondary)
             }
             if fileData == nil && statement == nil {
-                Button(data == nil ? "Escolher PDF" : "Escolher outro PDF") { picking = true }
+                Button(data == nil ? "Escolher arquivo" : "Escolher outro arquivo") { picking = true }
             }
         }
     }
@@ -262,13 +271,16 @@ struct NativeInvoiceFlow: View {
     @ViewBuilder private func review(_ statement: JSONObject) -> some View {
         let sums = NativeInvoiceSums(statement)
         let closes = abs(sums.computed - total) <= 0.05
-        Section("Conferência com o PDF") {
-            LabeledContent("Total da fatura (PDF)", value: NativeInvoiceText.money(total))
+        Section("Conferência da fatura") {
+            if ["csv", "ofx"].contains(statement.text("sourceFormat")) {
+                TextField("Total da fatura (R$)", text: $totalInput).keyboardType(.decimalPad)
+                if statement["totalKnown"] == .bool(false) { Text("O arquivo não informa o total da fatura. Preencha o total confirmado pelo banco.").font(.footnote).foregroundStyle(.orange) }
+            } else { LabeledContent("Total da fatura", value: NativeInvoiceText.money(total)) }
             LabeledContent("Compras e encargos", value: NativeInvoiceText.money(sums.charges))
             if sums.previous != 0 { LabeledContent("Fatura anterior − pagamentos", value: NativeInvoiceText.money(sums.carried)) }
             LabeledContent("Soma dos lançamentos", value: NativeInvoiceText.money(sums.computed))
             LabeledContent("Lançamentos lidos", value: String(statement.objects("transactions").count))
-            if closes { Label("A soma fecha com o total do PDF", systemImage: "checkmark.seal.fill").foregroundStyle(.green).font(.footnote) }
+            if closes && statement["totalKnown"] != .bool(false) { Label("A soma fecha com o total informado", systemImage: "checkmark.seal.fill").foregroundStyle(.green).font(.footnote) }
             else {
                 Text("A soma difere do total em " + NativeInvoiceText.money(sums.computed - total) + ". A leitura pode estar incompleta; confira depois no site.")
                     .font(.footnote).foregroundStyle(.orange)
@@ -277,12 +289,12 @@ struct NativeInvoiceFlow: View {
         }
         Section("Mês do vencimento") {
             if !dueMonth.isEmpty {
-                LabeledContent("Vencimento no PDF", value: NativeInvoiceText.month(dueMonth))
+                LabeledContent("Vencimento no arquivo", value: NativeInvoiceText.month(dueMonth))
                 if let selected {
                     LabeledContent("No Saldo Leve", value: NativeInvoiceText.money(selected.value))
                 }
                 if !(selected.map(matches) ?? false) {
-                    Text("Confira o valor desse mês em Informar fatura. Para salvar a análise, ele deve bater com o total do PDF.").font(.footnote).foregroundStyle(.orange)
+                    Text("Confira o valor desse mês em Informar fatura. Para salvar a análise, ele deve bater com o total informado.").font(.footnote).foregroundStyle(.orange)
                 }
             } else if months.isEmpty {
                 Text("Este cartão ainda não tem valor de fatura registrado em nenhum mês. Use Informar fatura no cartão e tente de novo.").foregroundStyle(.secondary)
@@ -302,7 +314,7 @@ struct NativeInvoiceFlow: View {
                 }
             }
             if dueMonth.isEmpty && !months.isEmpty && !months.contains(where: matches) {
-                Text("Nenhum mês tem fatura de " + NativeInvoiceText.money(total) + " no Saldo Leve. O estudo só é lançado quando o total do PDF é igual ao da fatura do mês; corrija o valor em Informar fatura, se for o caso.")
+                Text("Nenhum mês tem fatura de " + NativeInvoiceText.money(total) + " no Saldo Leve. O estudo só é lançado quando o total informado é igual ao da fatura do mês; corrija o valor em Informar fatura, se for o caso.")
                     .font(.footnote).foregroundStyle(.orange)
             }
         }
@@ -316,7 +328,7 @@ struct NativeInvoiceFlow: View {
         }
         Section {
             Button("Lançar estudo da fatura") { save() }.disabled(!canSave)
-            Button("Escolher outro PDF") { reset() }
+            Button("Escolher outro arquivo") { reset() }
             Text("Não altera o valor da despesa nem do cartão: só registra o estudo (lançamentos, categorias e parcelas).")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -345,16 +357,17 @@ struct NativeInvoiceFlow: View {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             guard let bytes = try? Data(contentsOf: url) else { issue = "Não foi possível abrir o arquivo."; return }
-            guard bytes.count <= NativeInvoiceLimits.maxBytes else { issue = "O PDF passa de 15 MB. Baixe de novo a fatura no app do banco."; return }
-            guard bytes.starts(with: Data("%PDF".utf8)) else { issue = "Escolha um arquivo PDF."; return }
+            do { _ = try NativeInvoiceFile.format(bytes, name: url.lastPathComponent) } catch { issue = error.localizedDescription; return }
             data = bytes
             name = url.lastPathComponent
+            needsPassword = false; wrongPassword = false; triedSaved = false; password = ""
             issue = nil
         }
     }
 
     private func reset() {
         statement = nil
+        totalInput = ""
         months = []
         month = ""
         needsPassword = false
@@ -393,12 +406,13 @@ struct NativeInvoiceFlow: View {
             }
             var read = result.record("statement")
             var info = "Leitura feita pelo leitor local. Confira os lançamentos."
-            do {
+            if !result.flag("structured") { do {
                 let analysis = try await api.post(action: "invoice_analyze", body: ["expenseId": .string(cardID), "text": result["text"] ?? .string(""), "fileName": .string(name)])
                 let ai = analysis.record("statement")
                 if analysis["configured"] != .bool(false) && !ai.isEmpty { read = ai; info = "Lida por IA. Confira os lançamentos." }
-            } catch { }
-            guard !read.objects("transactions").isEmpty else { throw NativeFailure("Não encontrei lançamentos neste PDF.") }
+            } catch { } }
+            if result.flag("structured") { info = read.text("sourceFormat") == "csv" ? "CSV lido no aparelho. Confira o mês e informe o total; pagamentos não são compras." : "OFX lido no aparelho. Confira o mês e o saldo do banco, que pode incluir pagamentos ou saldo anterior." }
+            guard !read.objects("transactions").isEmpty else { throw NativeFailure("Não encontrei lançamentos neste arquivo.") }
             let list = try await api.get(JSONObject.self, action: "invoice_months", query: ["expenseId": cardID])
             months = list.objects("months").map { NativeInvoiceMonth(month: $0.text("month"), value: $0.decimal("value"), analyzed: $0.flag("analyzed")) }
             let amount = read.decimal("total")
@@ -408,9 +422,10 @@ struct NativeInvoiceFlow: View {
             replace = false
             note = info
             statement = read
+            totalInput = read["totalKnown"] == .bool(false) ? "" : String(format: "%.2f", read.decimal("total")).replacingOccurrences(of: ".", with: ",")
         default:
             let text = result.text("message")
-            throw NativeFailure(text.isEmpty ? "Não consegui ler este PDF." : text)
+            throw NativeFailure(text.isEmpty ? "Não consegui ler esta fatura." : text)
         }
     }
 

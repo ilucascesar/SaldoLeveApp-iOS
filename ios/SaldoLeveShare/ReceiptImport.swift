@@ -13,7 +13,7 @@ struct SharedReceipt {
     static func read(from context: NSExtensionContext, pdfLimit: Int = maxBytes) async throws -> SharedReceipt {
         let providers = context.inputItems.compactMap { $0 as? NSExtensionItem }.flatMap { $0.attachments ?? [] }
         let files = providers.compactMap { provider -> (NSItemProvider, UTType)? in
-            let supported = [UTType.pdf, .image, .fileURL]
+            let supported = [UTType.pdf, .image, .fileURL, .commaSeparatedText, .text, .data]
             let offered = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
             for type in supported {
                 if let identifier = offered.first(where: { $0.conforms(to: type) }) { return (provider, identifier) }
@@ -21,7 +21,7 @@ struct SharedReceipt {
             return offered.contains(.data) ? (provider, .data) : nil
         }
         guard files.count == 1, let (provider, type) = files.first else {
-            throw NativeFailure(files.isEmpty ? "Compartilhe um comprovante em PDF ou imagem." : "Compartilhe um comprovante por vez.")
+            throw NativeFailure(files.isEmpty ? "Compartilhe uma fatura em PDF, CSV ou OFX, ou um comprovante em PDF/imagem." : "Compartilhe um arquivo por vez.")
         }
         return try await withCheckedThrowingContinuation { continuation in
             if type.conforms(to: .fileURL) {
@@ -54,6 +54,13 @@ struct SharedReceipt {
         let givenName = ((suggestedName ?? url.lastPathComponent) as NSString).lastPathComponent
         let stem = (givenName as NSString).deletingPathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = String((stem.isEmpty ? "Comprovante" : stem).prefix(165))
+        let ext = ((givenName as NSString).pathExtension.isEmpty ? url.pathExtension : (givenName as NSString).pathExtension).lowercased()
+        if pdfLimit == invoiceMaxBytes && ["csv", "ofx"].contains(ext) {
+            try file.seek(toOffset: 0)
+            guard let bytes = try file.read(upToCount: invoiceMaxBytes + 1) else { throw NativeFailure("Não foi possível ler a fatura.") }
+            _ = try NativeInvoiceFile.format(bytes, name: name + "." + ext)
+            return SharedReceipt(name: name + "." + ext, type: ext == "csv" ? "text/csv" : "application/x-ofx", data: bytes)
+        }
         if header.range(of: Data("%PDF-".utf8)) != nil {
             try file.seek(toOffset: 0)
             guard let bytes = try file.read(upToCount: pdfLimit + 1), bytes.count <= pdfLimit else {

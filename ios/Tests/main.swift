@@ -542,3 +542,18 @@ var financing119Local = NativeTask(["id": .string("financing-fixture"), "title":
 let financing119Base = NativeTask(["id": .string("financing-fixture"), "title": .string("Carro")])
 check(NativeTaskMerge(local: financing119Local, base: financing119Base, remote: financing119Base).task.fields["financing"] == .object(financing119), "Financing model participates in task save reconciliation")
 print("1.1.19: embedded task financing, annual/day discount, paid/overdue exclusion and task reconciliation passed.")
+
+check((try? NativeInvoiceFile.format(Data("%PDF-1.7".utf8), name: "invoice.pdf")) == "pdf", "PDF invoice remains accepted")
+check((try? NativeInvoiceFile.format(Data("date,title,amount\n2026-12-15,Loja,12.50".utf8), name: "invoice.CSV")) == "csv", "CSV invoice accepted")
+check((try? NativeInvoiceFile.format(Data("<OFX>".utf8), name: "invoice.ofx")) == "ofx", "OFX invoice accepted")
+do { _ = try NativeInvoiceFile.format(Data("wrong".utf8), name: "invoice.pdf"); check(false, "Invalid file rejected") } catch { }
+print("1.1.20: PDF, CSV and OFX file routing passed.")
+
+do {
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try Data("date,title,amount\n2026-12-15,Loja,12.50".utf8).write(to: temporary)
+    let invoice = try SharedReceipt.readFile(at: temporary, suggestedName: "invoice.csv", pdfLimit: SharedReceipt.invoiceMaxBytes)
+    check(invoice.type == "text/csv" && invoice.name == "invoice.csv", "Share sheet routes CSV to invoice flow")
+    check((try? SharedReceipt.readFile(at: temporary, suggestedName: "invoice.csv")) == nil, "CSV is not accepted as a task receipt")
+} catch { fatalError("CSV sharing: \(error)") }

@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+  <key>UTImportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>org.ofx.ofx</string>
+    <key>UTTypeDescription</key><string>Fatura OFX</string>
+    <key>UTTypeConformsTo</key><array><string>public.text</string></array>
+    <key>UTTypeTagSpecification</key><dict>
+      <key>public.filename-extension</key><array><string>ofx</string></array>
+      <key>public.mime-type</key><array><string>application/x-ofx</string><string>application/ofx</string></array>
+    </dict>
+  </dict></array>
+
   <key>CFBundleDevelopmentRegion</key><string>pt_BR</string>
   <key>CFBundleDisplayName</key><string>SaldoLeve</string>
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>

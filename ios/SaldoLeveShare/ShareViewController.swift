@@ -252,6 +252,7 @@ private struct ReceiptDestination {
     private func useSession(_ session: NativeSession) async throws {
         changingPassword = session.requiresPasswordChange
         account = session.authenticated ? session.user : nil
+        if account != nil, let receipt, ["text/csv", "application/x-ofx"].contains(receipt.type) { mode = "invoice"; return }
         if account != nil { try await loadTasks(reset: true) }
     }
 
