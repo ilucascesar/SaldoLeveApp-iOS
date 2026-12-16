@@ -98,7 +98,7 @@ struct NativeTaskFinancing: View {
             Task { defer { importing = false }; do {
                 let active = reader ?? NativeFinancingReader(address: store.api.address); reader = active
                 let next = try await active.read(data)
-                guard editable else { return }
+                guard editable, store.canWrite, !store.taskLocked(task.id) else { throw NativeFailure("Sincronize a tarefa antes de importar os dados do financiamento.") }
                 task.fields.removeValue(forKey: "_nativeFinancingInvalid"); task.fields["financing"] = .object(next); selected.removeAll(); fill(); expanded = false
             } catch { issue = error.localizedDescription } }
         } catch { issue = error.localizedDescription }
