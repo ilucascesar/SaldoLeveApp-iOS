@@ -277,6 +277,7 @@ struct NativeInvoiceFlow: View {
                 if statement["totalKnown"] == .bool(false) { Text("O arquivo não informa o total da fatura. Preencha o total confirmado pelo banco.").font(.footnote).foregroundStyle(.orange) }
             } else { LabeledContent("Total da fatura", value: NativeInvoiceText.money(total)) }
             LabeledContent("Compras e encargos", value: NativeInvoiceText.money(sums.charges))
+            LabeledContent("Abatido na fatura", value: NativeInvoiceText.money(abs(sums.paid)))
             if sums.previous != 0 { LabeledContent("Fatura anterior − pagamentos", value: NativeInvoiceText.money(sums.carried)) }
             LabeledContent("Soma dos lançamentos", value: NativeInvoiceText.money(sums.computed))
             LabeledContent("Lançamentos lidos", value: String(statement.objects("transactions").count))
