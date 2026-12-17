@@ -22,6 +22,17 @@ enum NativeFinancingModel {
         let payable = min(original, Int((Double(original) / pow(1 + rate / 100, Double(days) / 360)).rounded()))
         return (payable, original - payable)
     }
+    static func settingPaid(_ model: JSONObject, number: Int, paid: Bool) throws -> JSONObject {
+        let rows = model.objects("installments")
+        guard rows.contains(where: { $0.integer("number") == number }) else { throw NativeFailure("Parcela inválida.") }
+        var next = model
+        next["installments"] = .array(rows.map { row in
+            var changed = row
+            if row.integer("number") == number { changed["paid"] = .bool(paid) }
+            return .object(changed)
+        })
+        return next
+    }
     static func paid(_ raw: String, count: Int) throws -> Set<Int> {
         if raw.trimmingCharacters(in: .whitespaces).isEmpty { return [] }
         var result = Set<Int>()

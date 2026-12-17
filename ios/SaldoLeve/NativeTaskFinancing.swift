@@ -51,6 +51,7 @@ struct NativeTaskFinancing: View {
                 ForEach(rows.filter { showPaid || !$0.flag("paid") }.map { NativeRecord(fields: $0.merging(["id": .string(String($0.integer("number")))]) { _, new in new }) }) { entry in
                     let row = entry.fields, number = row.integer("number")
                     let quote = NativeFinancingModel.quote(row, on: payment, rate: model.decimal("annualRatePercent"))
+                    VStack(alignment: .trailing, spacing: 6) {
                     Button { if selected.contains(number) { selected.remove(number) } else { selected.insert(number) } } label: {
                         HStack(alignment: .center, spacing: 12) {
                             Image(systemName: selected.contains(number) && quote != nil ? "checkmark.square.fill" : "square").foregroundStyle(quote == nil ? Color.secondary : nativeBlue)
@@ -59,8 +60,13 @@ struct NativeTaskFinancing: View {
                             VStack(alignment: .trailing, spacing: 4) { Text(quote.map { NativeDate.money(Double($0.payable)) } ?? "—").foregroundStyle(.primary).fontWeight(.semibold); Text(quote.map { "Desconto " + NativeDate.money(Double($0.discount)) } ?? "").font(.caption2).foregroundStyle(.secondary) }
                         }.padding(.vertical, 4)
                     }.buttonStyle(.plain).disabled(quote == nil)
+                    Button(row.flag("paid") ? "Marcar pendente" : "Marcar paga") { changePaid(number, to: !row.flag("paid")) }
+                        .font(.caption).buttonStyle(.borderless)
+                        .accessibilityLabel((row.flag("paid") ? "Marcar pendente: parcela " : "Marcar paga: parcela ") + String(number))
+                        .disabled(!editable || importing || task.fields.flag("_nativeFinancingInvalid"))
+                    }
                 }
-                Text("A simulação não registra pagamentos. Parcelas vencidas não entram na antecipação. O valor definitivo é o emitido pela financeira.").font(.caption).foregroundStyle(.secondary)
+                Text("Selecionar parcelas só simula. Use Marcar paga quando realmente pagar; Mostrar pagas permite desfazer. Salve a tarefa para confirmar. Vencidas podem ser marcadas como pagas, mas não entram na antecipação.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .environment(\.calendar, NativeFinancingModel.calendar).environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
@@ -70,6 +76,15 @@ struct NativeTaskFinancing: View {
         .onChange(of: firstDue) { _ in rebuild() }.onChange(of: count) { _ in rebuild() }.onChange(of: paid) { _ in rebuild() }
         .onChange(of: paymentDate) { _ in selected = Set(rows.filter { NativeFinancingModel.quote($0, on: payment, rate: model.decimal("annualRatePercent")) != nil }.map { $0.integer("number") }).intersection(selected) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in importFile(result) }
+    }
+    private func changePaid(_ number: Int, to paid: Bool) {
+        guard editable, store.canWrite, !store.taskLocked(task.id), !importing, !task.fields.flag("_nativeFinancingInvalid") else { return }
+        do {
+            let next = try NativeFinancingModel.settingPaid(model, number: number, paid: paid)
+            selected.remove(number)
+            task.fields["financing"] = .object(next)
+            fill(); issue = nil
+        } catch { issue = error.localizedDescription }
     }
     private func fill() {
         guard let first = rows.first else { return }

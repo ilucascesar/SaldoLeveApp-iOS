@@ -557,3 +557,10 @@ do {
     check(invoice.type == "text/csv" && invoice.name == "invoice.csv", "Share sheet routes CSV to invoice flow")
     check((try? SharedReceipt.readFile(at: temporary, suggestedName: "invoice.csv")) == nil, "CSV is not accepted as a task receipt")
 } catch { fatalError("CSV sharing: \(error)") }
+
+let financing121Paid = try NativeFinancingModel.settingPaid(financing119, number: 7, paid: true)
+check(financing121Paid.objects("installments")[6].flag("paid"), "Installment 7 marked paid")
+check(NativeFinancingModel.quote(financing121Paid.objects("installments")[6], on: "2026-12-17", rate: 20.98) == nil, "Real paid installments leave simulation")
+check((try? NativeFinancingModel.settingPaid(financing121Paid, number: 7, paid: false)) == financing119, "Undo preserves the complete contract")
+check(financing121Paid.objects("installments")[7] == financing119.objects("installments")[7], "Paying one installment preserves next installment")
+print("1.1.21: real installment payment, undo, simulation exclusion and contract preservation passed.")
