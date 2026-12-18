@@ -222,15 +222,20 @@ struct NativeNoteText: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.editor = self
-        view.isEditable = editable
+        if view.isEditable != editable { view.isEditable = editable }
         if context.coordinator.displayedRuns != runs {
             let selected = view.selectedRange
             let display = NSMutableAttributedString(string: "")
             for run in runs { display.append(NSAttributedString(string: run.text, attributes: noteAttributes(run))) }
-            view.attributedText = display
-            if NSMaxRange(selected) <= display.length { view.selectedRange = selected }
-            if display.length == 0 { view.typingAttributes = noteAttributes(NativeNoteRun(text: "")) }
-            context.coordinator.displayedRuns = runs
+            if view.markedTextRange == nil {
+                if !view.textStorage.isEqual(to: display) {
+                    view.attributedText = display
+                    let start = min(selected.location, display.length)
+                    view.selectedRange = NSRange(location: start, length: min(selected.length, display.length - start))
+                }
+                if display.length == 0 { view.typingAttributes = noteAttributes(NativeNoteRun(text: "")) }
+                context.coordinator.displayedRuns = runs
+            }
         }
         if editable, let format, context.coordinator.lastCommand != format.id {
             context.coordinator.lastCommand = format.id

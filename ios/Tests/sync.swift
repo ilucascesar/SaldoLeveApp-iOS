@@ -66,6 +66,31 @@ import Foundation
             _ = try await NativeTaskSync.save(payment, base: base, write: { _ in writes += 1; throw NativeFailure("Conflict", status: 409) }, read: { remoteAdded })
             fatalError("Conflicting payment replayed")
         } catch { check(writes == 1, "Another device's payment requires review") }
+        // Several checks and text edits remain together until the explicit save.
+        var batch = base
+        batch.fields["body"] = .string("Texto editado no meio: pão 🍞 e café, sem perder o final.")
+        batch.fields["checklist"] = .array([
+            .object(["id":.string("a"),"text":.string("Primeiro item"),"done":.bool(true)]),
+            .object(["id":.string("b"),"text":.string("Segundo item"),"done":.bool(true)]),
+            .object(["id":.string("c"),"text":.string("Terceiro item"),"done":.bool(false)])])
+        batch.fields["financing"] = .object(["annualRatePercent":.number(20.98),"dayBasis":.number(360),"installments":.array([
+            .object(["number":.number(7),"dueDate":.string("2027-02-12"),"amountCents":.number(309008),"paid":.bool(true)]),
+            .object(["number":.number(8),"dueDate":.string("2027-03-12"),"amountCents":.number(309008),"paid":.bool(true)])])])
+        writes = 0
+        let savedBatch = try await NativeTaskSync.save(batch, base: base, write: { submitted in
+            writes += 1
+            var confirmed = submitted; confirmed.fields["revision"] = .number(2)
+            return confirmed
+        }, read: { fatalError("A confirmed write needs no earlier cached read") })
+        check(writes == 1 && savedBatch.canonical.checks[0].done && savedBatch.canonical.checks[1].done && !savedBatch.canonical.checks[2].done, "One explicit save confirms all marked items")
+        check(savedBatch.canonical.fields.record("financing").objects("installments").allSatisfy { $0.flag("paid") }, "Successive installment marks are saved together")
+        check(savedBatch.canonical.fields.text("body") == batch.fields.text("body") && !base.checks[0].done, "Text edits and the original confirmed copy remain separate")
+        var afterSave = savedBatch.canonical
+        var nextChecks = afterSave.checks.map(\.fields); nextChecks[2]["done"] = .bool(true)
+        afterSave.fields["checklist"] = .array(nextChecks.map(JSONValue.object))
+        let continuation = NativeTaskMerge(local: afterSave, base: savedBatch.canonical, remote: savedBatch.canonical)
+        check(continuation.conflicts.isEmpty && continuation.task.checks.allSatisfy(\.done), "A subsequent check does not erase the marks already confirmed")
+        print("1.1.23: explicit batch save, successive check and financing marks, text edits and confirmed readback passed.")
         print("Task sync: server authority, no stale-write replay, payment readback, history and cycle protection passed.")
     }
 }

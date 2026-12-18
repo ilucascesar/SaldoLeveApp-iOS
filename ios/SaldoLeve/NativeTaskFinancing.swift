@@ -20,6 +20,11 @@ struct NativeTaskFinancing: View {
     @State private var picking = false
     @State private var issue: String?
     @State private var reader: NativeFinancingReader?
+    private enum Field: Hashable { case rate, amount, count, paid }
+    @FocusState private var focusedField: Field?
+    @State private var appliedForm: [String] = []
+    @State private var displayedModel: JSONObject = [:]
+    private var formSnapshot: [String] { [rate, amount, NativeFinancingModel.day(firstDue), count, paid] }
     private var model: JSONObject { task.fields.record("financing") }
     private var rows: [JSONObject] { model.objects("installments") }
     private var payment: String { NativeFinancingModel.day(paymentDate) }
@@ -34,11 +39,11 @@ struct NativeTaskFinancing: View {
         Section("Financiamento") {
             DisclosureGroup("Dados do financiamento", isExpanded: $expanded) {
                 Button(importing ? "Lendo o PDF…" : "Importar descritivo (PDF)") { picking = true }.disabled(!editable || importing)
-                TextField("Juros ao ano (%)", text: $rate).keyboardType(.decimalPad).disabled(!editable || importing)
-                TextField("Valor original da parcela", text: $amount).keyboardType(.decimalPad).disabled(!editable || importing)
+                TextField("Juros ao ano (%)", text: $rate).keyboardType(.decimalPad).focused($focusedField, equals: .rate).disabled(!editable || importing)
+                TextField("Valor original da parcela", text: $amount).keyboardType(.decimalPad).focused($focusedField, equals: .amount).disabled(!editable || importing)
                 DatePicker("Primeiro vencimento", selection: $firstDue, displayedComponents: .date).disabled(!editable || importing)
-                TextField("Total de parcelas", text: $count).keyboardType(.numberPad).disabled(!editable || importing)
-                TextField("Já pagas (ex.: 1-6, 55-60)", text: $paid).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!editable || importing)
+                TextField("Total de parcelas", text: $count).keyboardType(.numberPad).focused($focusedField, equals: .count).disabled(!editable || importing)
+                TextField("Já pagas (ex.: 1-6, 55-60)", text: $paid).focused($focusedField, equals: .paid).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(!editable || importing)
                 Text("Juros anuais prefixados, em dias corridos e base de 360 dias. O PDF é lido neste iPhone.").font(.caption).foregroundStyle(.secondary)
             }
             if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
@@ -71,7 +76,12 @@ struct NativeTaskFinancing: View {
         }
         .environment(\.calendar, NativeFinancingModel.calendar).environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
         .onAppear { fill(); expanded = rows.isEmpty }
-        .onChange(of: task.fields["financing"]) { _ in if !task.fields.flag("_nativeFinancingInvalid") { fill() } }
+        .onChange(of: task.fields["financing"]) { _ in
+            if model != displayedModel && focusedField == nil && !task.fields.flag("_nativeFinancingInvalid") { fill() }
+        }
+        .onChange(of: focusedField) { field in
+            if field == nil && model != displayedModel && !task.fields.flag("_nativeFinancingInvalid") { fill() }
+        }
         .onChange(of: rate) { _ in rebuild() }.onChange(of: amount) { _ in rebuild() }
         .onChange(of: firstDue) { _ in rebuild() }.onChange(of: count) { _ in rebuild() }.onChange(of: paid) { _ in rebuild() }
         .onChange(of: paymentDate) { _ in selected = Set(rows.filter { NativeFinancingModel.quote($0, on: payment, rate: model.decimal("annualRatePercent")) != nil }.map { $0.integer("number") }).intersection(selected) }
@@ -92,13 +102,19 @@ struct NativeTaskFinancing: View {
         amount = NativeFinanceFormat.input(Double(first.integer("amountCents")) / 100)
         firstDue = NativeFinancingModel.date(first.text("dueDate")) ?? firstDue
         count = String(rows.count); paid = rows.filter { $0.flag("paid") }.map { String($0.integer("number")) }.joined(separator: ", ")
+        appliedForm = formSnapshot; displayedModel = model
     }
     private func rebuild() {
         guard editable, !importing else { return }
         if rate.isEmpty && amount.isEmpty && count.isEmpty && model.isEmpty { return }
+        if formSnapshot == appliedForm {
+            issue = nil; task.fields.removeValue(forKey: "_nativeFinancingInvalid")
+            return
+        }
         do {
             let next = try NativeFinancingModel.make(rate: rate, amount: amount, firstDue: firstDue, count: count, paid: paid)
             issue = nil; task.fields.removeValue(forKey: "_nativeFinancingInvalid")
+            appliedForm = formSnapshot; displayedModel = next
             if task.fields["financing"] != .object(next) { task.fields["financing"] = .object(next) }
         } catch { issue = error.localizedDescription; task.fields["_nativeFinancingInvalid"] = .bool(true) }
     }
