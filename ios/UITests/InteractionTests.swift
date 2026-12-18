@@ -259,14 +259,12 @@ final class InteractionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--preview-current-offline"]
         app.launch()
-        let offline = app.alerts.buttons["Continuar offline"]
-        XCTAssertTrue(offline.waitForExistence(timeout: 20))
-        offline.tap()
         let title = app.descendants(matching: .any)["task-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         XCTAssertEqual(title.value as? String, "Versão atual no iPhone")
         XCTAssertFalse(title.isEnabled)
         XCTAssertFalse(app.buttons["Salvar"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["task-sync-indicator"].firstMatch.value as? String, "error")
         XCTAssertFalse(app.descendants(matching: .any)["server-offline-banner"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["server-refresh-banner"].exists)
         XCTAssertEqual(app.alerts.count, 0)

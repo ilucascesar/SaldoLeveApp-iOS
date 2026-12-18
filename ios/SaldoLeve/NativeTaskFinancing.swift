@@ -71,7 +71,7 @@ struct NativeTaskFinancing: View {
                         .disabled(!editable || importing || task.fields.flag("_nativeFinancingInvalid"))
                     }
                 }
-                Text("Selecionar parcelas só simula. Use Marcar paga quando realmente pagar; Mostrar pagas permite desfazer. Salve a tarefa para confirmar. Vencidas podem ser marcadas como pagas, mas não entram na antecipação.").font(.caption).foregroundStyle(.secondary)
+                Text("Selecionar parcelas só simula. Use Marcar paga quando realmente pagar; Mostrar pagas permite desfazer. As alterações são salvas automaticamente; o ícone verde confirma a sincronização. Vencidas podem ser marcadas como pagas, mas não entram na antecipação.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .environment(\.calendar, NativeFinancingModel.calendar).environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)

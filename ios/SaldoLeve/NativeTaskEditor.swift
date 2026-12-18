@@ -125,8 +125,8 @@ struct NativeTaskEditor: View {
             synchronizedList
             .navigationTitle(task.isNote ? (task.id.isEmpty ? "Nova nota" : "Nota") : (task.id.isEmpty ? "Adicionar tarefa" : store.category(task))).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { close() }.disabled(saving || loading) }
-                ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty && !task.isNote ? "Adicionar" : "Salvar") { save() }.bold().disabled(saving || loading || store.working || (task.isNote ? !noteHasText && task.id.isEmpty : task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) } }
+                ToolbarItem(placement: .cancellationAction) { Button("Fechar") { close() }.disabled(closing || loading) }
+                ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty && !task.isNote ? "Adicionar" : "Salvar") { save() }.bold().disabled(closing || loading || (task.isNote ? !noteHasText && task.id.isEmpty : task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) } }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled((task.isNote ? !editable : task.id.isEmpty) || saving || loading).accessibilityLabel(task.isNote ? "Inserir arquivo na nota" : "Anexos e comprovantes")
                     Button { history = true } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 38, height: 40) }.disabled(task.id.isEmpty || saving || loading).accessibilityLabel("Histórico")
@@ -273,12 +273,12 @@ struct NativeTaskEditor: View {
                         guard !task.id.isEmpty else { return }
                         if !task.isDone, let next = task.nextPendingCheck, task.usesManualPayment(next) { openPayment(next.id); return }
                         Task { if await commit(closing: false) { await store.complete(task); await reload() } }
-                    } label: { Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 25, weight: .light)).frame(width: 30, height: 40) }.disabled(task.id.isEmpty || !editable || saving || !store.canWrite).accessibilityLabel(task.isDone ? "Reabrir tarefa" : task.completionLabel)
+                    } label: { Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 25, weight: .light)).frame(width: 30, height: 40) }.disabled(task.id.isEmpty || !editable || closing).accessibilityLabel(task.isDone ? "Reabrir tarefa" : task.completionLabel)
                     TextField("O que precisa ser feito?", text: text("title"), axis: .vertical).font(.system(size: 23, weight: .semibold)).lineLimit(1...6).disabled(!editable || loading || closing).accessibilityIdentifier("task-title")
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
-                        if !task.checks.contains(where: { $0.date != nil }) { NativeDateChip(fields: $task.fields, enabled: editable && !saving) }
+                        if !task.checks.contains(where: { $0.date != nil }) { NativeDateChip(fields: $task.fields, enabled: editable && !closing) }
                         Menu {
                             if task.id.isEmpty { ForEach(store.editableCategories) { category in Button(category.name) {
                                 task.fields["listId"] = .string(category.id)
@@ -784,7 +784,7 @@ struct NativeTaskEditor: View {
         !task.checks.contains { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.fields.flag("_nativeInvalidAmount") }
     }
     private func close() {
-        guard !saving else { return }
+        guard !closing else { return }
         if !editable || !hasPendingChanges && newCheck.isEmpty { dismiss(); return }
         if task.isNote && task.id.isEmpty && !noteHasText { dismiss(); return }
         finishTextInput()
