@@ -887,10 +887,17 @@ struct NativeTaskEditor: View {
         guard !saving, !reloading else { return }
         if !store.isPreview { await store.recheckConnection() }
         guard store.canWrite else { connectionLost(); return }
+        // An unsuccessful background save must not leave an open editor permanently disabled.
+        // Reopen only confirmed server content; never replay an unconfirmed draft.
+        let unconfirmed = !serverReady && (task != baseline || !newCheck.isEmpty)
+        if unconfirmed { replaceTask(baseline); newCheck = "" }
         guard task == baseline, newCheck.isEmpty else { return }
 
         if task.id.isEmpty { task = baseline; newCheck = ""; serverReady = true; syncNotice = nil }
         else { await reload() }
+        if unconfirmed && serverReady {
+            syncNotice = "As alterações anteriores não foram confirmadas. A tela mostra os dados salvos no servidor."
+        }
     }
     private func applySuggestions(_ values: JSONObject) async {
 
