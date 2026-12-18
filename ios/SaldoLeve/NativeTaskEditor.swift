@@ -17,6 +17,10 @@ struct NativeTaskEditor: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var task: NativeTask
     @State private var baseline: NativeTask
+    @State private var acknowledged: NativeTask
+    @State private var autosave: Task<Void, Never>?
+    @State private var saveWaiters: [CheckedContinuation<Void, Never>] = []
+    @State private var syncFailed = false
     @State private var loading = true
     @State private var saved = false
     @State private var saving = false
@@ -82,12 +86,17 @@ struct NativeTaskEditor: View {
         let current = store.snapshot.items.first(where: { $0.id == original.id }) ?? original
         _task = State(initialValue: current)
         _baseline = State(initialValue: current)
+        _acknowledged = State(initialValue: current)
         _serverReady = State(initialValue: !store.editorSyncEnabled)
         _collapsedGroups = State(initialValue: store.layout.forTask(current).taskDetailExpandDone ? [] : ["done"])
     }
+    private var hasPendingChanges: Bool {
+        task != acknowledged || task.id.isEmpty && (task.isNote ? noteHasText : !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !task.checks.isEmpty)
+    }
+    private var syncState: NativeEditorSyncState { NativeEditorSyncState.resolve(online: store.networkAvailable && !store.offline, ready: serverReady && !store.needsSync && !loading && !reloading, pending: hasPendingChanges || !newCheck.isEmpty, writing: saving, failed: syncFailed) }
     private var detailLayout: NativeLayoutPreferences { store.layout.forTask(task) }
     private var taskLocked: Bool { store.taskLocked(task.id) }
-    private var editable: Bool { !taskLocked && serverReady && store.networkAvailable && !store.offline && !store.needsSync && !reloading && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.canEdit == true && task.status != "trashed" }
+    private var editable: Bool { !taskLocked && serverReady && store.networkAvailable && !store.offline && store.snapshot.lists.first(where: { $0.id == task.categoryID })?.canEdit == true && task.status != "trashed" }
     // Categoria "Vaquinha" (nome exato): libera o total recebido e a busca nas subtarefas.
     private var isFinancing: Bool { ["financiamento", "financiamentos"].contains(store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
     private var isVaquinha: Bool { !task.id.isEmpty && store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vaquinha" }
@@ -141,7 +150,7 @@ struct NativeTaskEditor: View {
                             Button { installmentGenerator = true } label: { Label("Gerar parcelas ou série", systemImage: "list.number") }.disabled(!editable || saving)
                             if task.checks.contains(where: task.usesManualPayment) { Button { openPayment() } label: { Label("Pagar / antecipar parcelas", systemImage: "creditcard") }.disabled(saving || !store.canWrite) }
                             if !task.id.isEmpty, task.fields["repeat"]?.object.text("frequency") == "monthly", task.isActive {
-                                Button { pauseMenu = true } label: { Label(task.paused ? "Retomar cobrança" : "Pausar cobrança", systemImage: "pause.circle") }.disabled(!store.canWrite || task != baseline || saving)
+                                Button { pauseMenu = true } label: { Label(task.paused ? "Retomar cobrança" : "Pausar cobrança", systemImage: "pause.circle") }.disabled(!store.canWrite || hasPendingChanges || saving)
                             }
                             if !task.id.isEmpty {
                                 Button { showComments.toggle() } label: { Label("Comentários", systemImage: "text.bubble") }
@@ -155,7 +164,6 @@ struct NativeTaskEditor: View {
                     } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 40) }
                         .accessibilityLabel(task.isNote ? "Mais opções da nota" : "Opções da lista de subtarefas").disabled(loading || saving)
                     Spacer()
-                    if let status = syncStatusText { Text(status).font(.system(size: 11)).foregroundStyle(.secondary) }
                 }
             }
             .sheet(isPresented: $installmentGenerator) { NativeInstallmentGenerator(task: $task) }
@@ -219,7 +227,6 @@ struct NativeTaskEditor: View {
             }
         }
     }
-    private var syncStatusText: String? { store.offline || !serverReady ? nil : saving ? "Salvando no servidor…" : task == baseline ? nil : "Ainda não salvo" }
     private func editNote(_ check: NativeRecord) {
         noteViewCheck = nil
         Task {
@@ -295,13 +302,6 @@ struct NativeTaskEditor: View {
                 TextField("Descrição ou anotações…", text: text("body"), axis: .vertical).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2...14).disabled(!editable || loading || closing)
                 if let pending = task.pendingAmount { NativeTaskPendingAmount(amount: pending) }
                 if isVaquinha, let received = task.receivedAmount { NativeTaskReceivedAmount(amount: received) }
-                }
-                if let syncNotice {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(syncNotice, systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("task-sync-notice")
-                        Button("Atualizar do servidor") { Task { await retrySync() } }.font(.footnote.bold()).disabled(saving || reloading || !store.networkAvailable)
-                        Button("Fechar") { close() }.font(.footnote)
-                    }.buttonStyle(.borderless).padding(.vertical, 6)
                 }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
             if !task.isNote {
@@ -479,37 +479,42 @@ struct NativeTaskEditor: View {
     private var synchronizedList: some View {
         editorList
         .overlay(alignment: .bottomTrailing) {
-            if !saveStatus.isEmpty && !store.offline {
-                Label(saveStatus, systemImage: saving ? "arrow.triangle.2.circlepath" : "checkmark")
-                    .font(.caption2).foregroundStyle(.secondary).padding(7)
-                    .background(.regularMaterial, in: Capsule()).padding(8).allowsHitTesting(false)
-                    .accessibilityIdentifier("task-save-status")
-            }
+            Image(systemName: syncState == .synced ? "checkmark.icloud" : "arrow.triangle.2.circlepath")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(syncState == .synced ? Color.green.opacity(0.55) : syncState == .error ? Color.red.opacity(0.65) : Color.secondary.opacity(0.45))
+                .frame(width: 20, height: 20).padding(.trailing, 12).padding(.bottom, 6)
+                .accessibilityLabel(syncState == .synced ? "Sincronizado e online" : syncState == .error ? "Não sincronizado" : "Sincronização pendente")
+                .accessibilityValue(syncState.rawValue).accessibilityIdentifier("task-sync-indicator").allowsHitTesting(false)
         }
-        .interactiveDismissDisabled(editable && (task != baseline || task.id.isEmpty && !task.title.isEmpty) || saving || !newCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .interactiveDismissDisabled(editable && (hasPendingChanges || task.id.isEmpty && !task.title.isEmpty) || saving || !newCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .task {
             if task.id.isEmpty {
                 if !store.isPreview { await store.refresh() }
                 serverReady = store.canWrite
             } else if store.editorSyncEnabled { await reload() }
             loading = false
+            if hasPendingChanges { scheduleAutosave() }
             if store.paymentTaskID == task.id {
                 store.paymentTaskID = nil
                 if editable, let next = task.nextPendingCheck, task.usesManualPayment(next) { openPayment(next.id) }
             }
         }
         .onChange(of: task) { value in
-            if !loading && !saved && editable && value != baseline { saveStatus = "Alterações em edição · toque em Salvar" }
+            if !loading && !saved && editable && hasPendingChanges { scheduleAutosave() }
         }
-        .onChange(of: newCheck) { value in if !value.isEmpty { saveStatus = "Subtarefa ainda não salva no servidor" } }
+        .onDisappear { autosave?.cancel() }
+        .onChange(of: store.working) { busy in if !busy && hasPendingChanges { scheduleAutosave(after: 0.5) } }
+        .onChange(of: store.needsSync) { needed in if !needed && hasPendingChanges { scheduleAutosave(after: 0.5) } }
+        .onChange(of: reloading) { reading in if !reading && hasPendingChanges { scheduleAutosave(after: 0.5) } }
         .onChange(of: store.offline) { offline in if offline { connectionLost() } }
         .onChange(of: store.networkAvailable) { available in if !available { connectionLost() } }
         .onChange(of: store.syncedAt) { _ in
             guard !saving, !loading, !reloading else { return }
-            guard task == baseline, newCheck.isEmpty else { return }
+            guard !hasPendingChanges, newCheck.isEmpty else { return }
             if task.id.isEmpty { serverReady = store.serverReady; return }
             if let remote = store.snapshot.items.first(where: { $0.id == task.id }), !serverReady || remote != baseline {
                 adoptServer(remote)
+                syncFailed = false
             }
         }
         .onChange(of: scenePhase) { phase in
@@ -521,7 +526,7 @@ struct NativeTaskEditor: View {
         .onChange(of: history) { open in if !open { Task { await reload() } } }
     }
     private func openPayment(_ id: String? = nil) {
-        guard editable, !saving else { return }
+        guard editable, !closing else { return }
 
         installmentSelection = NativeInstallmentSelection(checkID: id)
     }
@@ -551,7 +556,7 @@ struct NativeTaskEditor: View {
         }
     }
     private func openReceipts(_ checkID: String = "") {
-        guard !saving, !loading else { return }
+        guard !closing, !loading else { return }
         let point = noteCursor
         if !checkID.isEmpty {
             guard editable else { return }
@@ -633,7 +638,7 @@ struct NativeTaskEditor: View {
         let canAttach = editable && !loading && !closing
         let recorded = (check.amount != nil || task.usesManualPayment(check)) && baseline.checks.contains { $0.id == id && $0.done }
         return VStack(alignment: .leading, spacing: 3) {
-            NativeInlineCheckRow(fields: checkBinding(id), money: legacyValues, editable: canAttach, saving: saving,
+            NativeInlineCheckRow(fields: checkBinding(id), money: legacyValues, editable: canAttach, saving: closing,
                 monthly: task.fields["repeat"]?.object.text("frequency") == "monthly" && !task.id.isEmpty, recurring:task.fields.record("repeat").text("frequency") != "none", canTransfer: !task.id.isEmpty,
                 presentation: presentation, payment: { openPayment(id) },
                 values: { Task { if await commit(closing: false) { valuesRecord = NativeRecord(fields: ["id": .string(id)]) } } },
@@ -760,7 +765,7 @@ struct NativeTaskEditor: View {
     private func exportChecklist(share: Bool) {
         Task {
             guard !taskLocked else { return }
-            if editable && (!newCheck.isEmpty || task != baseline) {
+            if editable && (!newCheck.isEmpty || hasPendingChanges) {
                 addCheck()
 
                 guard newCheck.isEmpty, await commit(closing: false) else { return }
@@ -780,7 +785,7 @@ struct NativeTaskEditor: View {
     }
     private func close() {
         guard !saving else { return }
-        if !editable || task == baseline && newCheck.isEmpty { dismiss(); return }
+        if !editable || !hasPendingChanges && newCheck.isEmpty { dismiss(); return }
         if task.isNote && task.id.isEmpty && !noteHasText { dismiss(); return }
         finishTextInput()
         addCheck()
@@ -795,6 +800,7 @@ struct NativeTaskEditor: View {
     }
     private func save() { guard editable else { return }; finishTextInput(); addCheck(); Task { _ = await commit(closing: true) } }
     private func finishBeforeBackground() {
+        autosave?.cancel(); autosave = nil
         guard !store.isPreview, transitionSave == nil else { return }
 
         guard editable else { serverReady = false; return }
@@ -804,50 +810,73 @@ struct NativeTaskEditor: View {
         }
         let background = UIApplication.shared.beginBackgroundTask(withName: "Salvar tarefa")
         transitionSave = Task {
-            if task != baseline {
+            if hasPendingChanges {
                 if saving {
                     while saving && !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
                 }
-                if task != baseline { _ = await commit(closing: false, background: true) }
+                if hasPendingChanges { _ = await commit(closing: false, background: true) }
             }
-            serverReady = false
+           autosave?.cancel(); autosave = nil; syncFailed = true; serverReady = false
             if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
             transitionSave = nil
         }
     }
-    @discardableResult private func commit(closing shouldClose: Bool, background: Bool = false) async -> Bool {
-        guard !saving, !reloading, editable || background && serverReady, store.canWrite else { return false }
-        guard valid else { if shouldClose { failure = "Revise o título, as subtarefas e os valores." }; return false }
-        if task == baseline && !task.id.isEmpty { if shouldClose { saved = true; dismiss() }; return true }
+    private func scheduleAutosave(after delay: Double = 2.0) {
+        autosave?.cancel(); autosave = nil
+        guard !saving, !loading, !saved, editable, hasPendingChanges, valid, store.editorSyncEnabled,
+              !task.isNote || noteHasText else { return }
+        autosave = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
+            guard !Task.isCancelled else { return }
+            autosave = nil
+            if store.working { scheduleAutosave(after: 0.5); return }
+            // Do not attach an in-flight write to the cancellable debounce timer.
+            Task { @MainActor in _ = await commit(closing: false, automatic: true) }
+        }
+    }
+    @discardableResult private func commit(closing shouldClose: Bool, background: Bool = false, automatic: Bool = false) async -> Bool {
+        autosave?.cancel(); autosave = nil
+        if saving {
+            if automatic { return false }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in saveWaiters.append(continuation) }
+            return await commit(closing: shouldClose, background: background, automatic: automatic)
+        }
+        guard !reloading, editable || background && serverReady, store.canWrite else { return false }
+        guard valid else { syncFailed = true; return false }
+        if !hasPendingChanges && !task.id.isEmpty { if shouldClose { saved = true; dismiss() }; return true }
         let submitted = task
-        saving = true; closing = shouldClose; saveStatus = "Salvando no servidor…"; syncNotice = nil
-        defer { saving = false; closing = false }
+        saving = true; closing = shouldClose; syncNotice = nil
+        defer {
+            saving = false; closing = false
+            let waiters = saveWaiters; saveWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+            if !syncFailed && hasPendingChanges { scheduleAutosave(after: 0.6) }
+        }
         do {
-            let receipt = try await NativeTaskSync.save(submitted, base: baseline, write: { try await store.save($0) }, read: { try await latestTask(background: background) })
+            let receipt = try await NativeTaskSync.save(submitted, base: baseline, write: { try await store.save($0, quiet: automatic || background) }, read: { try await latestTask(background: background) })
             if store.offline { await store.refresh() }
-            let merge = NativeTaskMerge(local: task, base: submitted, remote: receipt.canonical)
+            let merge = NativeTaskAcknowledgement(current: task, submitted: submitted, canonical: receipt.canonical)
             baseline = receipt.canonical
-            replaceTask(merge.conflicts.isEmpty ? merge.task : receipt.canonical)
+            if merge.conflicts.isEmpty {
+                acknowledged = merge.confirmedPresentation; replaceTask(merge.task); syncFailed = false
+            } else {
+                acknowledged = receipt.canonical; replaceTask(receipt.canonical); syncFailed = true
+            }
             serverReady = !store.offline && !store.needsSync
-            if task == baseline { flash("Salvo na sua conta") } else { saveStatus = "Alterações ainda não salvas no servidor" }
-            if shouldClose && task == baseline { saved = true; dismiss() }
-            return task == baseline
+            if shouldClose && !hasPendingChanges { saved = true; dismiss() }
+            return !hasPendingChanges && !syncFailed
         } catch {
-            if (error as? NativeFailure)?.status == 499 { saveStatus = "Confira os valores antes de salvar"; return false }
+            syncFailed = true
+            if (error as? NativeFailure)?.status == 499 { return false }
             let issue = error as? NativeTaskSaveIssue
             let reason = issue?.underlying ?? error
             if let remote = issue?.remote {
                 await store.refresh()
                 let current = store.snapshot.items.first(where: { $0.id == remote.id && $0.revision >= remote.revision }) ?? remote
-                adoptServer(current, status: "Versão do servidor recarregada")
-                syncNotice = (reason as? NativeFailure)?.status == 409
-                    ? "Este item mudou no servidor. Carreguei a versão atual; as alterações não confirmadas foram descartadas."
-                    : "O salvamento não foi confirmado. A tela mostra os dados que estão no servidor."
+                adoptServer(current); syncFailed = true
             } else {
-                let disconnected = store.noteConnectionFailure(reason)
-                replaceTask(baseline); newCheck = ""; serverReady = false
-                saveStatus = disconnected ? "" : "Não salvo no servidor"
-                syncNotice = disconnected ? nil : "Não foi possível confirmar o salvamento. Atualize para conferir os dados do servidor."
+                _ = store.noteConnectionFailure(reason)
+                acknowledged = baseline; replaceTask(baseline); newCheck = ""; serverReady = false
             }
             return false
         }
@@ -863,7 +892,8 @@ struct NativeTaskEditor: View {
     // problems stay on screen. Confirmations disappear after a moment.
     private func adoptServer(_ remote: NativeTask, status: String = "") {
         if remote != baseline { dismissEditingSheets() }
-         baseline = remote; replaceTask(remote); newCheck = ""
+        autosave?.cancel(); autosave = nil
+        baseline = remote; acknowledged = remote; replaceTask(remote); newCheck = ""
         serverReady = !store.offline && !store.needsSync && store.networkAvailable
         syncNotice = nil
         if status.isEmpty { saveStatus = "" } else { flash(status) }
@@ -877,10 +907,10 @@ struct NativeTaskEditor: View {
     }
     private func connectionLost() {
         dismissEditingSheets(); duplicatePrompt = false; pauseMenu = false; failure = nil
-         serverReady = false
+        autosave?.cancel(); autosave = nil; syncFailed = true; serverReady = false
         guard !saving else { return }
         replaceTask(store.snapshot.items.first(where: { $0.id == task.id }) ?? baseline)
-        baseline = task; newCheck = ""
+        baseline = task; acknowledged = task; newCheck = ""
         saveStatus = ""; syncNotice = nil
     }
     private func retrySync() async {
@@ -889,14 +919,14 @@ struct NativeTaskEditor: View {
         guard store.canWrite else { connectionLost(); return }
         // An unsuccessful background save must not leave an open editor permanently disabled.
         // Reopen only confirmed server content; never replay an unconfirmed draft.
-        let unconfirmed = !serverReady && (task != baseline || !newCheck.isEmpty)
-        if unconfirmed { replaceTask(baseline); newCheck = "" }
-        guard task == baseline, newCheck.isEmpty else { return }
+        let unconfirmed = !serverReady && (hasPendingChanges || !newCheck.isEmpty)
+        if unconfirmed { acknowledged = baseline; replaceTask(baseline); newCheck = "" }
+        guard !hasPendingChanges, newCheck.isEmpty else { return }
 
-        if task.id.isEmpty { task = baseline; newCheck = ""; serverReady = true; syncNotice = nil }
+        if task.id.isEmpty { task = baseline; acknowledged = baseline; newCheck = ""; serverReady = true; syncNotice = nil; syncFailed = false }
         else { await reload() }
         if unconfirmed && serverReady {
-            syncNotice = "As alterações anteriores não foram confirmadas. A tela mostra os dados salvos no servidor."
+            syncFailed = true
         }
     }
     private func applySuggestions(_ values: JSONObject) async {
@@ -916,13 +946,13 @@ struct NativeTaskEditor: View {
         }
     }
     private func reload() async {
-        guard !task.id.isEmpty, store.networkAvailable, !store.offline, store.editorSyncEnabled, !reloading, task == baseline, newCheck.isEmpty else { return }
+        guard !task.id.isEmpty, store.networkAvailable, !store.offline, store.editorSyncEnabled, !reloading, !hasPendingChanges, newCheck.isEmpty else { return }
         reloading = true
         defer { reloading = false }
         do {
             let details = try await store.retryRead { try await store.taskDetails(task.id) }
             guard let item = details["item"], case .object(let fields) = item else { throw NativeFailure("Resposta de tarefa incompleta.") }
-            guard !Task.isCancelled, task == baseline, newCheck.isEmpty else { return }
+            guard !Task.isCancelled, !hasPendingChanges, newCheck.isEmpty else { return }
             let current = NativeTask(fields)
             if !serverReady || current != baseline { adoptServer(current) }
             attachments = details.objects("attachments").map(NativeRecord.init)

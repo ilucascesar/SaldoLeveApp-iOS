@@ -279,19 +279,14 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         title.tap(); title.typeText(" atualizado")
         let expected = title.value as? String ?? ""
-        let status = app.descendants(matching: .any)["task-save-status"].firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        let premature = expectation(for: NSPredicate(format: "label CONTAINS %@", "Envios ao servidor: 1"), evaluatedWith: app.staticTexts["sync-write-count"])
-        premature.isInverted = true
-        waitForExpectations(timeout: 2.2)
-        app.buttons["Salvar"].firstMatch.tap()
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: title)
+        let indicator = app.descendants(matching: .any)["task-sync-indicator"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "value == %@", "synced"), evaluatedWith: indicator)
         waitForExpectations(timeout: 35)
-        let confirmed = app.staticTexts[expected].firstMatch
-        XCTAssertTrue(confirmed.waitForExistence(timeout: 10))
-        confirmed.tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, expected)
+        XCTAssertTrue(title.isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["task-save-status"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["task-sync-notice"].exists)
         XCTAssertTrue(app.staticTexts["Envios ao servidor: 1"].exists)
         XCTAssertEqual(app.alerts.count, 0)
     }
@@ -306,7 +301,7 @@ final class InteractionTests: XCTestCase {
         app.buttons["Salvar"].firstMatch.tap()
         expectation(for: NSPredicate(format: "value == %@", "Título editado na web"), evaluatedWith: title)
         waitForExpectations(timeout: 35)
-        XCTAssertTrue(app.descendants(matching: .any)["task-sync-notice"].firstMatch.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["task-sync-indicator"].firstMatch.value as? String, "error")
         XCTAssertFalse(app.buttons["Revisar alterações"].exists)
         XCTAssertTrue(app.staticTexts["Envios ao servidor: 1"].exists)
         XCTAssertEqual(app.alerts.count, 0)

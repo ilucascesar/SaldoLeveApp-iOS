@@ -88,7 +88,7 @@ struct NativeTaskFinancing: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in importFile(result) }
     }
     private func changePaid(_ number: Int, to paid: Bool) {
-        guard editable, store.canWrite, !store.taskLocked(task.id), !importing, !task.fields.flag("_nativeFinancingInvalid") else { return }
+        guard editable, !store.taskLocked(task.id), !importing, !task.fields.flag("_nativeFinancingInvalid") else { return }
         do {
             let next = try NativeFinancingModel.settingPaid(model, number: number, paid: paid)
             selected.remove(number)
@@ -129,7 +129,7 @@ struct NativeTaskFinancing: View {
             Task { defer { importing = false }; do {
                 let active = reader ?? NativeFinancingReader(address: store.api.address); reader = active
                 let next = try await active.read(data)
-                guard editable, store.canWrite, !store.taskLocked(task.id) else { throw NativeFailure("Sincronize a tarefa antes de importar os dados do financiamento.") }
+                guard editable, store.networkAvailable, !store.offline, !store.taskLocked(task.id) else { throw NativeFailure("Sincronize a tarefa antes de importar os dados do financiamento.") }
                 task.fields.removeValue(forKey: "_nativeFinancingInvalid"); task.fields["financing"] = .object(next); selected.removeAll(); fill(); expanded = false
             } catch { issue = error.localizedDescription } }
         } catch { issue = error.localizedDescription }

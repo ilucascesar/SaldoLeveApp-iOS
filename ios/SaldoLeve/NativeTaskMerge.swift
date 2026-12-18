@@ -115,6 +115,45 @@ struct NativeTaskMerge {
 struct NativeTaskSaveReceipt { let submitted: NativeTask; let canonical: NativeTask }
 struct NativeTaskSaveIssue: Error { let underlying: Error; let remote: NativeTask? }
 
+enum NativeEditorSyncState: String {
+    case pending, synced, error
+    static func resolve(online: Bool, ready: Bool, pending: Bool, writing: Bool, failed: Bool) -> Self {
+        if !online || failed { return .error }
+        return ready && !pending && !writing ? .synced : .pending
+    }
+}
+
+// Server capitalization and trimming must not replace the string under the cursor.
+struct NativeTaskAcknowledgement {
+    let confirmedPresentation: NativeTask
+    let task: NativeTask
+    let conflicts: [NativeTaskConflict]
+    init(current: NativeTask, submitted: NativeTask, canonical: NativeTask) {
+        var presented = canonical
+        func serverText(_ text: String, capitalize: Bool) -> String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard capitalize, let first = trimmed.first else { return trimmed }
+            return String(first).uppercased() + trimmed.dropFirst()
+        }
+        if canonical.title == serverText(submitted.title, capitalize: !submitted.isNote) {
+            presented.fields["title"] = submitted.fields["title"]
+        } else if submitted.isNote && submitted.title.isEmpty {
+            let firstLine = submitted.fields.text("body").trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first ?? ""
+            let line = String(firstLine.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+            if canonical.title == (line.isEmpty ? "Nota sem título" : line) { presented.fields["title"] = submitted.fields["title"] }
+        }
+        if !submitted.isNote && canonical.fields.text("body") == serverText(submitted.fields.text("body"), capitalize: false) { presented.fields["body"] = submitted.fields["body"] }
+        let sentChecks = Dictionary(submitted.checks.map { ($0.id, $0.fields) }, uniquingKeysWith: { _, last in last })
+        presented.fields["checklist"] = .array(canonical.checks.map { check in
+            var fields = check.fields
+            if let sent = sentChecks[check.id], fields.text("text") == serverText(sent.text("text"), capitalize: true) { fields["text"] = sent["text"] }
+            return .object(fields)
+        })
+        let merged = NativeTaskMerge(local: current, base: submitted, remote: presented)
+        confirmedPresentation = presented; task = merged.task; conflicts = merged.conflicts
+    }
+}
+
 enum NativeTaskSync {
     // Read back ambiguous writes; a server rejection is never automatically replayed.
     @MainActor static func save(_ task: NativeTask, base: NativeTask?, write: (NativeTask) async throws -> NativeTask, read: () async throws -> NativeTask) async throws -> NativeTaskSaveReceipt {

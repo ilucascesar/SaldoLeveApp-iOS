@@ -302,6 +302,7 @@ final class NativeStore: ObservableObject {
         if !needsSync { needsSync = true }
         if !finance.needsSync { finance.needsSync = true }
         if !connectionProblem { message = nil; offlineAccepted = false; connectionProblem = true }
+        if openedTask != nil { offlineAccepted = true }
     }
 
     private func clearConnectionProblem() {
@@ -532,7 +533,7 @@ final class NativeStore: ObservableObject {
         return false
     }
     @discardableResult
-    func save(_ task: NativeTask) async throws -> NativeTask {
+    func save(_ task: NativeTask, quiet: Bool = false) async throws -> NativeTask {
         #if DEBUG
         if var latest = syncFixture {
             syncFixtureWrites += 1
@@ -549,16 +550,29 @@ final class NativeStore: ObservableObject {
             return canonical
         }
         #endif
-        let result = try await mutate("org_save_item", task.fields)
-        let id = result.text("id").isEmpty ? task.id : result.text("id")
-        let canonical: NativeTask
-        if let latest = snapshot.items.first(where: { $0.id == id }), !needsSync { canonical = latest }
-        else {
+        guard canWrite, let account = user?.id else { throw NativeFailure("Conecte-se antes de salvar.") }
+        working = true; defer { working = false }
+        do {
+            let result = try await api.post(action: "org_save_item", body: task.fields, interactive: !quiet)
+            protectionUpdate = UUID()
+            let id = result.text("id").isEmpty ? task.id : result.text("id")
             let details = try await api.get(JSONObject.self, action: "org_item", query: ["id": id])
-            canonical = NativeTask(details["item"]?.object ?? task.fields)
+            guard user?.id == account, let fields = details["item"]?.object, fields.text("id") == id else { throw NativeFailure("Resposta de tarefa incompleta.") }
+            var canonical = NativeTask(fields)
+            var source = confirmedSnapshot
+            if let index = source.items.firstIndex(where: { $0.id == id }) {
+                if source.items[index].revision > canonical.revision { canonical = source.items[index] }
+                else { source.items[index] = canonical }
+            } else { source.items.append(canonical) }
+            protectionUpdate = UUID()
+            publishTasks(source); persist()
+            reminders.update(reminderSnapshot)
+            return canonical
+        } catch {
+            if let error = error as? NativeFailure, [401,419,428].contains(error.status) { user = nil; api.clearSession(); reminders.clear(disable: false) }
+            noteConnectionFailure(error)
+            throw error
         }
-        persist()
-        return canonical
     }
     func complete(_ task: NativeTask) async {
         guard !task.isNote else { return }

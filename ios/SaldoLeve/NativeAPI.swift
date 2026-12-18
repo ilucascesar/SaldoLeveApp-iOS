@@ -181,13 +181,13 @@ final class NativeAPI {
         if result.flag("current") { clearSession(forgetDevice: true) }
         return result.flag("current")
     }
-    func post(action: String, body: JSONObject) async throws -> JSONObject {
+    func post(action: String, body: JSONObject, interactive: Bool = true) async throws -> JSONObject {
         let changesData = !["closure_detail", "org_duplicates", "smart_preview", "sharing_lookup"].contains(action)
             && !(action == "org_task_protection" && body.text("operation") == "unlock")
-        do { return try await submit(action: action, body: body, changesData: changesData) }
+        do { return try await submit(action: action, body: body, changesData: changesData, interactive: interactive) }
         catch { if changesData { onWriteFailure?(error) }; throw error }
     }
-    private func submit(action: String, body: JSONObject, changesData: Bool) async throws -> JSONObject {
+    private func submit(action: String, body: JSONObject, changesData: Bool, interactive: Bool) async throws -> JSONObject {
         if changesData { try requireWritableSession() }
         var payload = body
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -199,7 +199,7 @@ final class NativeAPI {
             let matches = duplicates.objects("matches")
             if !matches.isEmpty {
                 let names = matches.map { $0.text("text") + ($0["amount"]?.number.map { " · " + NativeDate.money($0) } ?? "") }.joined(separator: "\n")
-                guard let reviewDuplicate, await reviewDuplicate(names) else { throw NativeFailure("Confira a possível duplicidade antes de salvar.", status: 499) }
+                guard interactive, let reviewDuplicate, await reviewDuplicate(names) else { throw NativeFailure("Confira a possível duplicidade antes de salvar.", status: 499) }
                 acceptedDuplicates.insert(fingerprint)
             }
         }
@@ -208,7 +208,7 @@ final class NativeAPI {
             let preview = try await post(action: "smart_preview", body: ["action": .string(action), "payload": .object(body)])
             let warnings = preview.objects("warnings"), token = preview.text("confirmToken")
             if !warnings.isEmpty && acceptedReviews[fingerprint] != token {
-                guard let reviewWarnings, await reviewWarnings(warnings) else { throw NativeFailure("Revise os valores e as datas antes de salvar.", status: 499) }
+                guard interactive, let reviewWarnings, await reviewWarnings(warnings) else { throw NativeFailure("Revise os valores e as datas antes de salvar.", status: 499) }
                 acceptedReviews[fingerprint] = token
             }
             if !warnings.isEmpty { payload["_smartConfirmation"] = .string(token) }

@@ -24,7 +24,7 @@ struct NativeRootView: View {
         active && !store.locked && !store.starting && !store.isPreview && store.serverReady ? store.user?.id : nil
     }
     private var showConnectionAlert: Bool {
-        active && !store.starting && !store.locked && store.connectionProblem && !store.offlineAccepted
+        active && store.openedTask == nil && !store.starting && !store.locked && store.connectionProblem && !store.offlineAccepted
             && !retryingConnection && !dismissedWithoutCache
     }
     var body: some View {
