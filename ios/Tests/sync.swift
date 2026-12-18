@@ -73,9 +73,9 @@ import Foundation
             .object(["id":.string("a"),"text":.string("Primeiro item"),"done":.bool(true)]),
             .object(["id":.string("b"),"text":.string("Segundo item"),"done":.bool(true)]),
             .object(["id":.string("c"),"text":.string("Terceiro item"),"done":.bool(false)])])
-        batch.fields["financing"] = .object(["annualRatePercent":.number(20.98),"dayBasis":.number(360),"installments":.array([
-            .object(["number":.number(7),"dueDate":.string("2027-02-12"),"amountCents":.number(309008),"paid":.bool(true)]),
-            .object(["number":.number(8),"dueDate":.string("2027-03-12"),"amountCents":.number(309008),"paid":.bool(true)])])])
+        batch.fields["financing"] = .object(["annualRatePercent":.number(20.98),"dayBasis":.number(360),"installments":.array((1...8).map { number in
+            .object(["number":.number(Double(number)),"dueDate":.string(String(format: "2027-%02d-12", number)),"amountCents":.number(309008),"paid":.bool(true)])
+        })])
         writes = 0
         let savedBatch = try await NativeTaskSync.save(batch, base: base, write: { submitted in
             writes += 1
@@ -83,7 +83,8 @@ import Foundation
             return confirmed
         }, read: { fatalError("A confirmed write needs no earlier cached read") })
         check(writes == 1 && savedBatch.canonical.checks[0].done && savedBatch.canonical.checks[1].done && !savedBatch.canonical.checks[2].done, "One explicit save confirms all marked items")
-        check(savedBatch.canonical.fields.record("financing").objects("installments").allSatisfy { $0.flag("paid") }, "Successive installment marks are saved together")
+        let savedInstallments = savedBatch.canonical.fields["financing"]?.object.objects("installments") ?? []
+        check(savedInstallments.count == 8 && savedInstallments.allSatisfy({ $0.flag("paid") }), "Successive installment marks are saved together")
         check(savedBatch.canonical.fields.text("body") == batch.fields.text("body") && !base.checks[0].done, "Text edits and the original confirmed copy remain separate")
         var afterSave = savedBatch.canonical
         var nextChecks = afterSave.checks.map(\.fields); nextChecks[2]["done"] = .bool(true)
