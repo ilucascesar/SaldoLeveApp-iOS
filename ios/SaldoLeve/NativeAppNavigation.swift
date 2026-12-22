@@ -9,6 +9,7 @@ enum NativeAppSection: String, CaseIterable, Identifiable {
 }
 struct NativeAppShell: View {
     @ObservedObject var store: NativeStore
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
@@ -18,9 +19,11 @@ struct NativeAppShell: View {
                         Group {
                             if section == .tasks { NativeTaskList(store: store) }
                             else { NativeFinanceScreen(store: store, finance: store.finance, section: section) }
-                        }.tabItem { Label(store.platform.label(section.key), systemImage: section.icon) }.tag(section)
+                        }
+                        .toolbar(store.layout.showBottomBar && typeSize.isAccessibilitySize ? .visible : .hidden, for: .tabBar)
+                        .tabItem { Label(store.platform.label(section.key), systemImage: section.icon) }.tag(section)
                     }
-                }.toolbar(store.layout.showBottomBar ? .visible : .hidden, for: .tabBar)
+                }
                 if !store.menuOpen {
                     NativeEdgeSwipe {
                         if store.section == .tasks { store.taskDrawerRequested = true }
@@ -58,6 +61,42 @@ struct NativeAppShell: View {
     }
     private func closeMenu() { store.menuOpen = false }
 }
+// Keep TabView in charge of the selection and the lifetime of each stack.
+// For accessibility text sizes the system tab bar is retained.
+struct NativeSectionDock: View {
+    @ObservedObject var store: NativeStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(store.layout.tabOrder.filter { store.platform.visibleMenu.contains($0) }, id: \.self) { key in
+                let section = NativeAppSection(key: key)
+                let active = store.section == section
+                Button { store.section = section } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: section.icon).font(.system(size: 18, weight: .medium))
+                        Text(store.platform.label(key)).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundStyle(active ? nativeBlue : Color.secondary)
+                    .background(active ? nativeBlue.opacity(0.12) : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: active)
+                }.buttonStyle(.plain).accessibilityLabel(store.platform.label(key))
+                    .accessibilityIdentifier("dock-" + key).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }.padding(4).frame(maxWidth: 258).nativeGlass()
+    }
+}
+
+struct NativeAddSymbol: View {
+    var body: some View {
+        Image(systemName: "plus").font(.system(size: 21, weight: .medium)).foregroundStyle(.white)
+            .frame(width: 50, height: 50).background(nativeBlue, in: Circle())
+            .overlay { Circle().strokeBorder(Color.white.opacity(0.32)).allowsHitTesting(false) }
+            .shadow(color: nativeBlue.opacity(0.23), radius: 7, y: 4)
+    }
+}
+
 struct NativeAppDrawer: View {
     @ObservedObject var store: NativeStore
     @ObservedObject private var platform: NativePlatformStore

@@ -288,11 +288,11 @@ struct NativeTaskDetailGroupHeader: View {
                     if monthLine { Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1).accessibilityHidden(true) }
                     else { Spacer(minLength: 6) }
                     if let progress {
-                        Capsule().fill(nativeBlue.opacity(0.14)).frame(width: 46, height: 5)
-                            .overlay(alignment: .leading) { Capsule().fill(nativeBlue).frame(width: 46 * CGFloat(progress.1 == 0 ? 0 : Double(progress.0) / Double(progress.1)), height: 5) }
+                        Capsule().fill(nativeBlue.opacity(0.14)).frame(width: 60, height: 4)
+                            .overlay(alignment: .leading) { Capsule().fill(nativeBlue).frame(width: 60 * CGFloat(progress.1 == 0 ? 0 : Double(progress.0) / Double(progress.1)), height: 4) }
                         Text("\(progress.0)/\(progress.1)").font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
                     }
-                }.textCase(nil).foregroundStyle(group.done ? Color.secondary : Color.primary).padding(.vertical, 2).contentShape(Rectangle())
+                }.textCase(nil).foregroundStyle(group.done ? Color.secondary : Color.primary).frame(minHeight: 34).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(group.title + ", \(group.ids.count) subtarefas" + (progress.map { ", \($0.0) de \($0.1) concluídas" } ?? "")).accessibilityHint(collapsed ? "Mostrar" : "Recolher")
             if columns {
                 HStack(spacing: 8) {
@@ -339,7 +339,7 @@ struct NativeTaskDetailRowChrome: ViewModifier {
         default:
             content
                 .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
-                .listRowSeparator(.hidden)
+                .listRowSeparator(.visible).listRowSeparatorTint(Color.primary.opacity(0.065))
                 .listRowBackground(nativePaper)
         }
     }

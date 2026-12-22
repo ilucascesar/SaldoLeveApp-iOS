@@ -8,8 +8,39 @@ extension Color {
         self.init(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
     }
 }
-let nativeCanvas = Color(uiColor: .systemGroupedBackground)
-let nativePaper = Color(uiColor: .secondarySystemGroupedBackground)
+// The accent still comes from Appearance. Keep solid surfaces under editable text.
+let nativeCanvas = Color(uiColor: UIColor { traits in
+    if traits.accessibilityContrast == .high { return .systemGroupedBackground }
+    return traits.userInterfaceStyle == .dark
+        ? UIColor(red: 15/255, green: 20/255, blue: 32/255, alpha: 1)
+        : UIColor(red: 244/255, green: 247/255, blue: 251/255, alpha: 1)
+})
+let nativePaper = Color(uiColor: UIColor { traits in
+    if traits.accessibilityContrast == .high { return .secondarySystemGroupedBackground }
+    return traits.userInterfaceStyle == .dark
+        ? UIColor(red: 27/255, green: 35/255, blue: 50/255, alpha: 1) : .white
+})
+
+private struct NativeFloatingSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.background {
+            if opaque { Capsule().fill(nativePaper) }
+            else { Capsule().fill(.regularMaterial) }
+        }
+        .overlay { Capsule().strokeBorder(Color.white.opacity(scheme == .dark ? 0.14 : 0.8), lineWidth: 1).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.09), radius: 7, y: 3)
+    }
+}
+
+extension View {
+    func nativeGlass() -> some View { modifier(NativeFloatingSurface()) }
+    func nativeSurface(radius: CGFloat = 16) -> some View {
+        background(nativePaper, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.055), lineWidth: 1).allowsHitTesting(false) }
+    }
+}
 
 struct NativeChip: View {
     let title: String
@@ -18,9 +49,10 @@ struct NativeChip: View {
     var color = nativeBlue
     var body: some View {
         HStack(spacing: 6) { if !icon.isEmpty { Image(systemName: icon).foregroundStyle(icon == "circle.fill" ? color : active ? color : Color(uiColor: .secondaryLabel)) }; Text(title).lineLimit(1) }
-            .font(.system(size: 13, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 9)
+            .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(minHeight: 32)
             .foregroundStyle(active ? color : Color.secondary)
-            .background(active ? color.opacity(0.09) : Color(uiColor: .tertiarySystemFill), in: Capsule())
+            .background(active ? color.opacity(0.10) : Color.secondary.opacity(0.09), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 enum NativeDateLabel {
@@ -268,11 +300,11 @@ struct NativeInlineCheckRow: View {
     }
     private var elegantRow: some View {
         HStack(alignment: .top, spacing: 10) {
-            check(size: p.compact ? 19 : 22, height: p.compact ? 34 : 40)
-            VStack(alignment: .leading, spacing: p.compact ? 2 : 5) {
+            check(size: p.compact ? 19 : 20, height: p.compact ? 34 : 40)
+            VStack(alignment: .leading, spacing: p.compact ? 2 : 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     numberLabel
-                    title(size: p.compact ? 15 : 16, weight: .regular, minHeight: p.compact ? 34 : 40)
+                    title(size: p.compact ? 14 : 15, weight: .regular, minHeight: p.compact ? 34 : 40)
                     if manualPayment && p.amounts { amountButton(size: 14, weight: .semibold) }
                 }
                 if p.pills || p.metadata {

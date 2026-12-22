@@ -19,7 +19,7 @@ struct NativeExpenseCard: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(expense.text("name")).font(.system(size: 17, weight: .semibold))
                     Text(NativeFinanceFormat.expenseType(expense.text("type")) + (expense["active"] == .bool(false) ? " · Desativada" : "")).font(.caption).foregroundStyle(.secondary)
-                    Text(NativeFinanceFormat.money(data.expenseCalculation(expenseID).decimal("integral"))).font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text(NativeFinanceFormat.money(data.expenseCalculation(expenseID).decimal("integral"))).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
                     if expense.flag("shared") { Text("Sua parte: \(NativeFinanceFormat.money(data.expenseCalculation(expenseID).decimal("considered"))) · \(expense.decimal("percent").formatted())%").font(.caption).foregroundStyle(.secondary) }
                     if paymentStatus.complete { NativePaidStamp() }
                     if expense.flag("shared") { NativeExpensePaymentStatus(status: paymentStatus) }

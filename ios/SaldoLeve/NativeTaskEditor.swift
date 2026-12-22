@@ -273,8 +273,8 @@ struct NativeTaskEditor: View {
                         guard !task.id.isEmpty else { return }
                         if !task.isDone, let next = task.nextPendingCheck, task.usesManualPayment(next) { openPayment(next.id); return }
                         Task { if await commit(closing: false) { await store.complete(task); await reload() } }
-                    } label: { Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 25, weight: .light)).frame(width: 30, height: 40) }.disabled(task.id.isEmpty || !editable || closing).accessibilityLabel(task.isDone ? "Reabrir tarefa" : task.completionLabel)
-                    TextField("O que precisa ser feito?", text: text("title"), axis: .vertical).font(.system(size: 23, weight: .semibold)).lineLimit(1...6).disabled(!editable || loading || closing).accessibilityIdentifier("task-title")
+                    } label: { Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 22, weight: .light)).frame(width: 32, height: 44).contentShape(Rectangle()) }.disabled(task.id.isEmpty || !editable || closing).accessibilityLabel(task.isDone ? "Reabrir tarefa" : task.completionLabel)
+                    TextField("O que precisa ser feito?", text: text("title"), axis: .vertical).font(.system(size: 20, weight: .semibold)).lineLimit(1...6).frame(minHeight: 44).disabled(!editable || loading || closing).accessibilityIdentifier("task-title")
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
@@ -297,13 +297,14 @@ struct NativeTaskEditor: View {
                         if !task.id.isEmpty && store.category(task).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "vaquinha" {
                             Button { publicLinkSheet = true } label: { NativeChip(title: publicLinkActive ? "Link ativo" : "Link público", icon: "link", active: publicLinkActive) }.disabled(saving || loading || !store.canWrite)
                         }
-                    }.padding(.vertical, 3)
+                    }.padding(.vertical, 1)
                 }
                 TextField("Descrição ou anotações…", text: text("body"), axis: .vertical).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2...14).disabled(!editable || loading || closing)
                 if let pending = task.pendingAmount { NativeTaskPendingAmount(amount: pending) }
                 if isVaquinha, let received = task.receivedAmount { NativeTaskReceivedAmount(amount: received) }
                 }
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
             if !task.isNote {
                 if isFinancing { NativeTaskFinancing(store: store, task: $task, editable: editable) } else { checklistSection }
                 if showComments || !comments.isEmpty { commentsSection }
@@ -621,16 +622,17 @@ struct NativeTaskEditor: View {
         if editable {
             Section {
                 HStack(spacing: 10) {
-                    Image(systemName: "plus.circle.dashed").font(.system(size: 21, weight: .light)).foregroundStyle(.secondary).frame(width: 26)
-                    TextField("Adicionar subtarefa", text: $newCheck)
+                    Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(nativeBlue).frame(width: 26)
+                    TextField("Adicionar subtarefa", text: $newCheck).font(.body)
                         .focused($newCheckFocused).submitLabel(.next)
                         .onSubmit(registerCheck)
                     if !newCheck.isEmpty {
                         Button(action: registerCheck) { Image(systemName: "arrow.up.circle.fill").font(.title3) }
                             .accessibilityLabel("Registrar subtarefa")
                     }
-                }.frame(minHeight: 44)
-            }
+                }.padding(.horizontal, 10).frame(minHeight: 44)
+                    .background(nativeBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }.listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }
     private func checkRow(_ check: NativeCheck, presentation: NativeCheckPresentation, receipts: [NativeRecord], legacyValues: Bool) -> some View {

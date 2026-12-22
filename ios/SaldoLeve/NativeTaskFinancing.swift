@@ -49,27 +49,27 @@ struct NativeTaskFinancing: View {
             if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
             if !rows.isEmpty {
                 DatePicker("Dia do pagamento", selection: $paymentDate, displayedComponents: .date)
-                LabeledContent("Valor original", value: NativeDate.money(Double(totals.original)))
-                LabeledContent("Desconto", value: NativeDate.money(Double(totals.discount)))
-                LabeledContent("Total para pagar", value: NativeDate.money(Double(totals.payable))).fontWeight(.semibold)
+                quoteSummary
                 Toggle("Mostrar pagas", isOn: $showPaid)
                 ForEach(rows.filter { showPaid || !$0.flag("paid") }.map { NativeRecord(fields: $0.merging(["id": .string(String($0.integer("number")))]) { _, new in new }) }) { entry in
                     let row = entry.fields, number = row.integer("number")
                     let quote = NativeFinancingModel.quote(row, on: payment, rate: model.decimal("annualRatePercent"))
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 2) {
                     Button { if selected.contains(number) { selected.remove(number) } else { selected.insert(number) } } label: {
                         HStack(alignment: .center, spacing: 12) {
                             Image(systemName: selected.contains(number) && quote != nil ? "checkmark.square.fill" : "square").foregroundStyle(quote == nil ? Color.secondary : nativeBlue)
                             VStack(alignment: .leading, spacing: 4) { Text("Parcela \(number)").foregroundStyle(.primary); Text(row.text("dueDate").split(separator: "-").reversed().joined(separator: "/") + (row.flag("paid") ? " · paga" : quote == nil ? " · vencida" : "")).font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 4) { Text(quote.map { NativeDate.money(Double($0.payable)) } ?? "—").foregroundStyle(.primary).fontWeight(.semibold); Text(quote.map { "Desconto " + NativeDate.money(Double($0.discount)) } ?? "").font(.caption2).foregroundStyle(.secondary) }
-                        }.padding(.vertical, 4)
+                        }.font(.subheadline).monospacedDigit().frame(minHeight: 46)
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(quote == nil)
                     Button(row.flag("paid") ? "Marcar pendente" : "Marcar paga") { changePaid(number, to: !row.flag("paid")) }
-                        .font(.caption).buttonStyle(.borderless)
+                        .font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        .tint(row.flag("paid") ? Color.secondary : nativeBlue).frame(minHeight: 40)
                         .accessibilityLabel((row.flag("paid") ? "Marcar pendente: parcela " : "Marcar paga: parcela ") + String(number))
                         .disabled(!editable || importing || task.fields.flag("_nativeFinancingInvalid"))
-                    }
+                    }.listRowBackground(selected.contains(number) && quote != nil ? nativeBlue.opacity(0.07) : nativePaper)
                 }
                 Text("Selecionar parcelas só simula. Use Marcar paga quando realmente pagar; Mostrar pagas permite desfazer. As alterações são salvas automaticamente; o ícone verde confirma a sincronização. Vencidas podem ser marcadas como pagas, mas não entram na antecipação.").font(.caption).foregroundStyle(.secondary)
             }
@@ -86,6 +86,21 @@ struct NativeTaskFinancing: View {
         .onChange(of: firstDue) { _ in rebuild() }.onChange(of: count) { _ in rebuild() }.onChange(of: paid) { _ in rebuild() }
         .onChange(of: paymentDate) { _ in selected = Set(rows.filter { NativeFinancingModel.quote($0, on: payment, rate: model.decimal("annualRatePercent")) != nil }.map { $0.integer("number") }).intersection(selected) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in importFile(result) }
+    }
+    private var quoteSummary: some View {
+        let values = totals
+        return VStack(spacing: 7) {
+            LabeledContent("Valor original", value: NativeDate.money(Double(values.original)))
+            LabeledContent("Desconto") {
+                Text(NativeDate.money(Double(values.discount))).foregroundStyle(.green)
+            }
+            Divider()
+            LabeledContent("Total para pagar") {
+                Text(NativeDate.money(Double(values.payable))).foregroundStyle(nativeBlue)
+            }.font(.body.weight(.semibold))
+        }.font(.subheadline).monospacedDigit().padding(13)
+            .background(nativeBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .listRowSeparator(.hidden)
     }
     private func changePaid(_ number: Int, to paid: Bool) {
         guard editable, !store.taskLocked(task.id), !importing, !task.fields.flag("_nativeFinancingInvalid") else { return }

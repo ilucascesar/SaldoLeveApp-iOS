@@ -22,6 +22,8 @@ struct NativeFinanceScreen: View {
         if dynamicType.isAccessibilitySize { value.cardColumns = 1 }
         return value
     }
+    private var floatingBar: Bool { !secondary && layout.showBottomBar && !dynamicType.isAccessibilitySize }
+    private var sectionSpacing: CGFloat { layout.density == "comfortable" ? 10 : layout.spacing }
     private var expenses: [JSONObject] {
         let filtered = ordered(data.expenses.filter { e in
             let id = e.text("id")
@@ -37,19 +39,28 @@ struct NativeFinanceScreen: View {
         NavigationStack {
             GeometryReader { viewport in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: layout.spacing) {
+                LazyVStack(alignment: .leading, spacing: sectionSpacing) {
                     if layout.showMonth { monthHeader }
                     NativeExpenseInvitations(finance: finance)
                     if section == .dashboard { dashboard }
                     else if section == .transactions { transactionContent }
                     else { expenseContent }
-                }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                }.padding(.horizontal, 15).padding(.top, 6).padding(.bottom, floatingBar ? 84 : 24)
                     .frame(minHeight: viewport.size.height, alignment: .topLeading).contentShape(Rectangle())
             }.scrollBounceBehavior(.always, axes: .vertical).accessibilityIdentifier("finance-scroll-" + section.key).background(nativeCanvas).navigationTitle(section.rawValue)
                 .navigationBarTitleDisplayMode(layout.compactHeader ? .inline : .large)
                 .financeSearch(enabled: layout.showSearch, text: $search)
                 .refreshable { await finance.refresh() }
                 .toolbar { toolbar }
+                .overlay(alignment: .bottom) {
+                    if floatingBar {
+                        HStack(spacing: 12) {
+                            Spacer(minLength: 0)
+                            NativeSectionDock(store: store)
+                            addMenu
+                        }.padding(.horizontal, 15).padding(.bottom, 6)
+                    }
+                }
                 .sheet(item: $route) { NativeFinanceModal(finance: finance, route: $0) }
                 .task(id: store.starting) { if !store.starting && finance.needsSync { await finance.refresh() } }
                 .onAppear { if !initialized { status = section == .expenses ? "active" : layout.expenseDefaultFilter; initialized = true } }
@@ -70,18 +81,23 @@ struct NativeFinanceScreen: View {
                 Button("Configurações") { route = .init(kind: "settings") }
                 Button("Próximas faturas") { route = .init(kind: "future") }
                 Button("Meses fechados") { route = .init(kind: "closures") }
-                Button("Lançar fatura (PDF)") { route = .init(kind: "invoiceFlow") }.disabled(!finance.canWrite)
+                Button("Lançar fatura (PDF, CSV ou OFX)") { route = .init(kind: "invoiceFlow") }.disabled(!finance.canWrite)
                 Button("Panorama das faturas") { route = .init(kind: "panorama") }
                 Button("Informar renda") { route = .init(kind: "income") }.disabled(!finance.canWrite)
                 Button("Fechar mês") { route = .init(kind: "close") }.disabled(!finance.canWrite)
                 Button("Exportar lançamentos CSV") { export("lancamentos") }
                 Button("Exportar resumo mensal CSV") { export("meses") }
             } label: { Image(systemName: "ellipsis.circle") }
-            Menu {
-                Button("Nova despesa") { route = .init(kind: "expense") }
-                Button("Novo gasto") { route = .init(kind: "transaction") }
-            } label: { Image(systemName: "plus") }.disabled(!finance.canWrite)
+            if !floatingBar { addMenu }
         }
+    }
+    private var addMenu: some View {
+        Menu {
+            Button("Nova despesa") { route = .init(kind: "expense") }
+            Button("Novo gasto") { route = .init(kind: "transaction") }
+        } label: {
+            if floatingBar { NativeAddSymbol() } else { Image(systemName: "plus") }
+        }.disabled(!finance.canWrite).accessibilityLabel("Nova despesa ou gasto")
     }
     private var monthHeader: some View {
         VStack {
@@ -110,17 +126,17 @@ struct NativeFinanceScreen: View {
         }
     }
     private var balance: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack { Text("Resumo do mês").font(.headline); Spacer(); Button { moneyVisible.toggle() } label: { Image(systemName: moneyVisible ? "eye" : "eye.slash") }.accessibilityLabel("Mostrar ou ocultar renda e saldo") }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { Text("Resumo do mês").font(.subheadline.weight(.semibold)); Spacer(); Button { moneyVisible.toggle() } label: { Image(systemName: moneyVisible ? "eye" : "eye.slash").frame(width: 40, height: 32).contentShape(Rectangle()) }.accessibilityLabel("Mostrar ou ocultar renda e saldo") }
             HStack(alignment: .top) {
                 metric("Renda do mês", moneyVisible ? (data.active["income"] == .null ? "Não informada" : NativeFinanceFormat.money(data.active.decimal("income"))) : "••••••", .primary)
                 metric("Saldo do mês", moneyVisible ? NativeFinanceFormat.money(data.active.decimal("balance")) : "••••••", data.active.decimal("balance") < 0 ? .red : .green)
             }
-            Button("Informar renda") { route = .init(kind: "income") }.font(.subheadline).disabled(!finance.canWrite)
-        }.padding(18).background(nativePaper, in: RoundedRectangle(cornerRadius: layout.cardRadius))
+            Button("Informar renda") { route = .init(kind: "income") }.font(.footnote.weight(.medium)).frame(minHeight: 32).disabled(!finance.canWrite)
+        }.padding(.horizontal, 14).padding(.vertical, 10).nativeSurface(radius: layout.cardRadius)
     }
     private var totals: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: layout.spacing) {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: sectionSpacing) {
             totalCard("Gastos do mês", NativeFinanceFormat.money(data.active.decimal("spent")), "arrow.up.right", .primary)
             totalCard("Já pago", NativeFinanceFormat.money(data.active.decimal("paid")), "checkmark.circle", .green)
             totalCard("Falta pagar", NativeFinanceFormat.money(data.active.decimal("pending")), "clock", .orange)
@@ -128,30 +144,44 @@ struct NativeFinanceScreen: View {
         }
     }
     private func totalCard(_ title: String, _ value: String, _ icon: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 12) { Image(systemName: icon).foregroundStyle(color); metric(title, value, color) }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(nativePaper, in: RoundedRectangle(cornerRadius: layout.cardRadius))
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(color)
+                Text(title).foregroundStyle(.secondary)
+            }.font(.system(size: 12 * layout.textScale))
+            amount(value, color, size: 17)
+        }.padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading).nativeSurface(radius: layout.cardRadius)
+    }
+    private func amount(_ value: String, _ color: Color, size: CGFloat) -> some View {
+        Text(value).font(.system(size: size * layout.textScale, weight: .semibold, design: layout.roundedValues ? .rounded : .default))
+            .monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65)
     }
     private func metric(_ title: String, _ value: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) { Text(title).font(.system(size: 12 * layout.textScale)).foregroundStyle(.secondary); Text(value).font(.system(size: 21 * layout.textScale, weight: .semibold, design: layout.roundedValues ? .rounded : .default)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65) }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 12 * layout.textScale)).foregroundStyle(.secondary)
+            amount(value, color, size: 19)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private var pending: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pendências do mês").font(.headline)
+            Text("Pendências do mês").font(.subheadline.weight(.semibold))
             if data.active.objects("pendingItems").isEmpty { Label("Tudo em dia", systemImage: "checkmark.circle").foregroundStyle(.green) }
             ForEach(data.active.objects("pendingItems").map { NativeRecord(fields: $0.merging(["id": .string($0.text("expenseId"))]) { _, new in new }) }) { item in
                 Button { route = .init(kind: "detail", fields: data.expense(item.id)) } label: { HStack { Text(item.fields.text("name")).foregroundStyle(.primary); Spacer(); Text(NativeFinanceFormat.money(item.fields.decimal("value"))).foregroundStyle(.orange).fontWeight(.semibold) }.font(.system(size: 14 * layout.textScale)) }.padding(.vertical, 3)
             }
-        }.padding(18).background(nativePaper, in: RoundedRectangle(cornerRadius: layout.cardRadius)).accessibilityIdentifier("dashboard-pending-section")
+        }.padding(.horizontal, 14).padding(.vertical, 10).nativeSurface(radius: layout.cardRadius).accessibilityIdentifier("dashboard-pending-section")
     }
     private var shortcuts: some View {
         VStack(spacing: 14) {
             Button { route = .init(kind: "future") } label: { HStack { Label("Próximas faturas", systemImage: "calendar.badge.clock"); Spacer(); Text(NativeFinanceFormat.money(data.calc.decimal("futureTotal"))).foregroundStyle(.secondary) } }
             HStack { Button("Meses fechados") { route = .init(kind: "closures") }; Spacer(); Button("Fechar mês") { route = .init(kind: "close") }.disabled(!finance.canWrite) }
-        }.font(.subheadline).padding(18).background(nativePaper, in: RoundedRectangle(cornerRadius: layout.cardRadius))
+        }.font(.subheadline).padding(.horizontal, 14).padding(.vertical, 10).nativeSurface(radius: layout.cardRadius)
     }
     private var expenseContent: some View {
-        VStack(alignment: .leading, spacing: layout.spacing) {
+        VStack(alignment: .leading, spacing: sectionSpacing) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { ForEach(["all", "active", "pending", "paid", "inactive"], id: \.self) { key in Button { status = key } label: { Text(["active":"Ativas", "pending":"Pendentes", "paid":"Pagas", "all":"Todas", "inactive":"Desativadas"][key]!).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 10).foregroundStyle(status == key ? .white : Color.primary).background(status == key ? nativeBlue : nativePaper, in: Capsule()) }.buttonStyle(.plain) } }
+                HStack(spacing: 8) { ForEach(["all", "active", "pending", "paid", "inactive"], id: \.self) { key in Button { status = key } label: { Text(["active":"Ativas", "pending":"Pendentes", "paid":"Pagas", "all":"Todas", "inactive":"Desativadas"][key]!).font(.system(size: 12, weight: .semibold)).padding(.horizontal, 12).frame(minHeight: 32).foregroundStyle(status == key ? nativeBlue : Color.secondary).background(status == key ? nativeBlue.opacity(0.12) : nativePaper, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle()).accessibilityAddTraits(status == key ? .isSelected : []) }.buttonStyle(.plain) } }
             }
             if (section == .shared || section == .expenses), !data.active.record("sharedSettlement").isEmpty, data.expenses.contains(where: { $0.flag("shared") }) { sharedRepaymentSummary }
             if layout.expenseGrouping == "none" { cards(expenses) }
@@ -266,7 +296,7 @@ struct NativeWebExpenseCard: View {
                 Menu { actions
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 30).foregroundStyle(.secondary) }.accessibilityLabel("Opções de " + e.text("name"))
             }
-            Button { open("detail") } label: { Text(NativeFinanceFormat.money(c.decimal("integral"))).font(.system(size: (compact ? 23 : 30) * p.textScale, weight: .bold, design: p.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(.plain)
+            Button { open("detail") } label: { Text(NativeFinanceFormat.money(c.decimal("integral"))).font(.system(size: (compact ? 21 : 25) * p.textScale, weight: .bold, design: p.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(.plain)
             HStack(spacing: 5) { Circle().fill(data.paid(expenseID) ? Color.green : .orange).frame(width: 6, height: 6); Text(e["active"] == .bool(false) ? "Desativada" : data.paid(expenseID) ? "Paga" : "Pendente").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary); if p.pinnedExpenses.contains(expenseID) { Spacer(); Image(systemName: "pin.fill").font(.caption2).foregroundStyle(accent) } }
             if p.cardShowShare && e.flag("shared") {
                 VStack(alignment: .leading, spacing: 5) { Text("Sua parte: " + NativeFinanceFormat.money(c.decimal("considered"))).font(.system(size: 12 * p.textScale, weight: .semibold)); if progress.flag("ledger") { Text("Pago: " + NativeFinanceFormat.money(progress.decimal("paidCents") / 100) + " · Falta: " + NativeFinanceFormat.money(progress.decimal("pendingCents") / 100)).font(.system(size: 11)).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
@@ -309,23 +339,38 @@ struct NativeWebExpenseCard: View {
     }
     private var miniCard: some View {
         Button { open("detail") } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
                     if p.cardShowIcon { Image(systemName: e.text("type") == "card" ? "creditcard.fill" : e.text("type") == "home" ? "house.fill" : "wallet.pass.fill").font(.system(size: 13)).foregroundStyle(accent) }
-                    Spacer(minLength: 0)
-                    if paymentStatus.complete { NativePaidStamp(compact: true) }
-                    else { Circle().fill(e["active"] == .bool(false) ? Color.gray : .orange).frame(width: 5, height: 5) }
+                    Text(e.text("name")).font(.system(size: 12 * p.textScale, weight: .semibold))
+                        .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 18)
+                Text(NativeFinanceFormat.money(c.decimal("integral")))
+                    .font(.system(size: (p.cardColumns == 4 ? 13 : 15) * p.textScale, weight: .semibold, design: p.roundedValues ? .rounded : .default))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                if p.cardShowType {
+                    Text(e.text("type") == "card" ? "Cartão" : e.text("type") == "home" ? "Casa" : "Outros")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Text(e.text("name")).font(.system(size: 11 * p.textScale, weight: .semibold)).lineLimit(2).frame(height: 30 * p.textScale, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
-                Text(NativeFinanceFormat.money(c.decimal("integral"))).font(.system(size: (p.cardColumns == 4 ? 13 : 16) * p.textScale, weight: .bold, design: p.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6)
-                if p.cardShowType { Text(e.text("type") == "card" ? "Cartão" : e.text("type") == "home" ? "Casa" : "Outros").font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1) }
                 if p.cardShowShare && e.flag("shared") { Text("Sua parte").font(.system(size: 9)).foregroundStyle(.secondary); Text(NativeFinanceFormat.money(c.decimal("considered"))).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6) }
                 if e.flag("shared") { NativeExpensePaymentStatus(status: paymentStatus, compact: true) }
-                if p.cardShowActions { HStack(spacing: 2) { Text(e["active"] == .bool(false) ? "Inativa" : paymentStatus.complete ? "100% paga" : "Pendente").font(.system(size: 9)); Spacer(minLength: 0); Image(systemName: "ellipsis").font(.system(size: 10)) }.foregroundStyle(.secondary) }
-            }.padding(p.cardColumns == 4 ? 8 : 10).frame(maxWidth: .infinity, minHeight: p.cardShowShare && e.flag("shared") ? 152 : 120, alignment: .topLeading)
-                .background(paymentStatus.complete ? Color.green.opacity(0.12) : nativePaper, in: RoundedRectangle(cornerRadius: min(14, p.cardRadius)))
-                .overlay(alignment: .top) { Capsule().fill(accent).frame(height: 3).padding(.horizontal, 12) }
-                .overlay { RoundedRectangle(cornerRadius: min(14, p.cardRadius)).strokeBorder(paymentStatus.complete ? Color.green.opacity(0.55) : accent.opacity(0.13), lineWidth: paymentStatus.complete ? 1.5 : 1) }
+                HStack(spacing: 4) {
+                    if paymentStatus.complete {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Paga")
+                    } else {
+                        Circle().fill(e["active"] == .bool(false) ? Color.gray : .orange).frame(width: 5, height: 5)
+                    }
+                    if p.cardShowActions {
+                        Text(e["active"] == .bool(false) ? "Inativa" : paymentStatus.complete ? "100% paga" : "Pendente")
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                        if p.cardColumns < 4 { Image(systemName: "ellipsis") }
+                    }
+                }.font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            }.padding(p.cardColumns == 4 ? 7 : 10).frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+                .background(paymentStatus.complete ? Color.green.opacity(0.09) : nativePaper, in: RoundedRectangle(cornerRadius: min(14, p.cardRadius)))
+                .overlay { RoundedRectangle(cornerRadius: min(14, p.cardRadius)).strokeBorder(paymentStatus.complete ? Color.green.opacity(0.32) : accent.opacity(0.13), lineWidth: 1).allowsHitTesting(false) }
         }.buttonStyle(.plain).accessibilityHint("Toque para abrir. Mantenha pressionado para ações ou arraste para reorganizar.")
     }
     @ViewBuilder private var actions: some View {

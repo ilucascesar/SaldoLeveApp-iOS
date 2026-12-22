@@ -22,6 +22,7 @@ struct NativeTaskList: View {
     @State private var tag = ""
     @State private var search = ""
     @State private var searching = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var drawer = false
     @State private var profile = false
     @State private var categoryEditor = false
@@ -75,8 +76,8 @@ struct NativeTaskList: View {
                         Group {
                             viewTabs
                             if searching { searchBar }
-                            if page == .habits { NativeHabitsView(store: store) }
-                            else if scope == .trash && page == .list { NativeTrashCollection(store: store) }
+                            if page == .habits { NativeHabitsView(store: store).safeAreaInset(edge: .bottom, spacing: 0) { dockClearance } }
+                            else if scope == .trash && page == .list { NativeTrashCollection(store: store).safeAreaInset(edge: .bottom, spacing: 0) { dockClearance } }
                             else { taskCollection }
                         }
                     }.background(nativeCanvas)
@@ -88,9 +89,20 @@ struct NativeTaskList: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .overlay(alignment: .bottomTrailing) {
-                if !drawer && page != .habits && canAdd && !quickFocused && !searchFocused && !selecting {
-                    Button { newTask() } label: { Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(.white).frame(width: 54, height: 54).background(nativeBlue, in: Circle()).shadow(color: nativeBlue.opacity(0.28), radius: 10, y: 5) }.accessibilityLabel("Nova tarefa").padding(.trailing, 20).padding(.bottom, 16).disabled(store.working)
+            .overlay(alignment: .bottom) {
+                if !drawer && !quickFocused && !searchFocused && !selecting {
+                    HStack(spacing: 12) {
+                        Spacer(minLength: 0)
+                        if store.layout.showBottomBar && !typeSize.isAccessibilitySize {
+                            NativeSectionDock(store: store)
+                        }
+                        if page != .habits && canAdd {
+                            Button { newTask() } label: { NativeAddSymbol() }
+                                .accessibilityLabel("Nova tarefa").disabled(store.working)
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+                    }.padding(.horizontal, 15).padding(.bottom, 6)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { if selecting { bulkBar } }
@@ -141,33 +153,58 @@ struct NativeTaskList: View {
             .onChange(of: store.taskDrawerRequested) { requested in if requested { quickFocused = false; searchFocused = false; withAnimation(.easeOut(duration: 0.18)) { drawer = true }; store.taskDrawerRequested = false } }
         }
     }
+    @ViewBuilder private var dockClearance: some View {
+        if store.layout.showBottomBar && !typeSize.isAccessibilitySize {
+            Color.clear.frame(height: 68).allowsHitTesting(false)
+        }
+    }
     private var header: some View {
         HStack(spacing: 2) {
-            Button { quickFocused = false; searchFocused = false; withAnimation(.easeInOut(duration: 0.22)) { drawer = true } } label: { Image(systemName: "line.3.horizontal").font(.system(size: 21)).frame(width: 44, height: 44) }.accessibilityLabel("Categorias e filtros")
-            Text(heading).font(.system(size: 21, weight: .bold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Button { quickFocused = false; searchFocused = false; withAnimation(.easeInOut(duration: 0.22)) { drawer = true } } label: { Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("Categorias e filtros")
+            Text(heading).font(.system(size: 20, weight: .bold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if let category = currentCategory { Image(systemName: category.fields.objects("members").isEmpty ? "lock" : "person.2").font(.system(size: 12)).foregroundStyle(.secondary) }
-            Button { withAnimation { searching.toggle() }; searchFocused = searching; if !searching { search = "" } } label: { Image(systemName: "magnifyingglass").font(.system(size: 20)).frame(width: 44, height: 44) }.accessibilityLabel("Buscar")
-            Button { filtersOpen = true } label: { Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.system(size: 21)).foregroundStyle(hasFilters ? nativeBlue : Color.primary).frame(width: 44, height: 44) }.accessibilityLabel("Filtros e ordenação").accessibilityValue(hasFilters ? "Filtros ativos" : "Sem filtros")
-            Menu {
-                Button("Filtros e ordenação") { filtersOpen = true }
-                Button { selecting.toggle(); selected.removeAll() } label: { Label(selecting ? "Cancelar seleção" : "Selecionar tarefas", systemImage: "checkmark.circle") }
-                Button { Task { await store.recheckConnection() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
-                Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }.disabled(!store.canWrite)
-                Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
-                if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") }.disabled(!store.canWrite) }
-                Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
-                Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
-                Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
-                if store.platform.enabled("search") { Button { store.openedFinance = .init(kind: "search") } label: { Label(store.platform.label("search"), systemImage: "magnifyingglass") } }
-                if store.platform.enabled("birthdays") { Button { store.openedFinance = .init(kind: "birthdays") } label: { Label(store.platform.label("birthdays"), systemImage: "gift") } }
-                Button { store.menuOpen = true } label: { Label("Menu do aplicativo", systemImage: "square.grid.2x2") }
-            } label: { Image(systemName: "ellipsis").font(.system(size: 21)).frame(width: 44, height: 44) }.accessibilityLabel("Mais opções")
-        }.foregroundStyle(.primary).padding(.horizontal, 7).padding(.top, 4).padding(.bottom, 2).background(nativeCanvas)
+            HStack(spacing: 0) {
+                Button { withAnimation { searching.toggle() }; searchFocused = searching; if !searching { search = "" } } label: { Image(systemName: "magnifyingglass").font(.system(size: 17)).frame(width: 44, height: 44) }.accessibilityLabel("Buscar")
+                Button { filtersOpen = true } label: { Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.system(size: 18)).foregroundStyle(hasFilters ? nativeBlue : Color.primary).frame(width: 44, height: 44) }.accessibilityLabel("Filtros e ordenação").accessibilityValue(hasFilters ? "Filtros ativos" : "Sem filtros")
+                Menu {
+                    Button("Filtros e ordenação") { filtersOpen = true }
+                    Button { selecting.toggle(); selected.removeAll() } label: { Label(selecting ? "Cancelar seleção" : "Selecionar tarefas", systemImage: "checkmark.circle") }
+                    Button { Task { await store.recheckConnection() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
+                    Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }.disabled(!store.canWrite)
+                    Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
+                    if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") }.disabled(!store.canWrite) }
+                    Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
+                    Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
+                    Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
+                    if store.platform.enabled("search") { Button { store.openedFinance = .init(kind: "search") } label: { Label(store.platform.label("search"), systemImage: "magnifyingglass") } }
+                    if store.platform.enabled("birthdays") { Button { store.openedFinance = .init(kind: "birthdays") } label: { Label(store.platform.label("birthdays"), systemImage: "gift") } }
+                    Button { store.menuOpen = true } label: { Label("Menu do aplicativo", systemImage: "square.grid.2x2") }
+                } label: { Image(systemName: "ellipsis").font(.system(size: 18)).frame(width: 44, height: 44) }.accessibilityLabel("Mais opções")
+            }.nativeGlass()
+        }.foregroundStyle(.primary).padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5).background(nativeCanvas)
     }
     private var viewTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(NativeWorkspacePage.allCases) { value in Button { page = value; selected.removeAll(); selecting = false; UISelectionFeedbackGenerator().selectionChanged() } label: { Label(value.rawValue, systemImage: value.icon).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 9).foregroundStyle(page == value ? nativeBlue : Color.secondary).background(page == value ? nativeBlue.opacity(0.1) : .clear, in: Capsule()) }.buttonStyle(.plain).accessibilityIdentifier("workspace-" + (value == .list ? "list" : value == .calendar ? "calendar" : "habits")).accessibilityAddTraits(page == value ? .isSelected : []) }; Spacer(minLength: 0)
-        }.padding(.horizontal, 14).padding(.vertical, 5)
+        HStack(spacing: 3) {
+            ForEach(NativeWorkspacePage.allCases) { value in
+                let active = page == value
+                Button { page = value; selected.removeAll(); selecting = false; UISelectionFeedbackGenerator().selectionChanged() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: value.icon)
+                        Text(value.rawValue).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .foregroundStyle(active ? nativeBlue : Color.secondary)
+                    .background(active ? nativePaper : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityIdentifier("workspace-" + (value == .list ? "list" : value == .calendar ? "calendar" : "habits"))
+                    .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 3)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.secondary.opacity(0.10)).padding(.vertical, 2) }
+        .padding(.horizontal, 14)
     }
     private var searchBar: some View {
         HStack(spacing: 10) { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField("Título, texto, etiqueta ou subtarefa…", text: $search).focused($searchFocused).submitLabel(.search).onSubmit { searchFocused = false }; if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) } } }.padding(12).background(nativePaper, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 14).padding(.bottom, 6)
@@ -190,7 +227,7 @@ struct NativeTaskList: View {
                     if !collapsed.contains(group.id) || group.title.isEmpty {
                         ForEach(group.items) { task in
                             NativeTaskRow(store: store, task: task, showCategory: category.isEmpty, selecting: selecting, selected: selected.contains(task.id), select: { toggleSelection(task.id) })
-                                .listRowBackground(nativePaper).listRowInsets(EdgeInsets(top: store.layout.rowPadding, leading: 10, bottom: store.layout.rowPadding, trailing: 12))
+                                .listRowBackground(nativePaper).listRowInsets(EdgeInsets(top: store.layout.rowPadding, leading: 5, bottom: store.layout.rowPadding, trailing: 12))
                                 .swipeActions(edge: .leading, allowsFullSwipe: false) { if !task.isNote && (task.isActive || task.isDone) { Button { Task { await store.complete(task) } } label: { Label(task.isDone ? "Reabrir" : task.completionLabel, systemImage: "checkmark") }.tint(.green).disabled(!store.canEdit(task)) } }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     // The trash is recoverable, so the swipe moves the task at once.
@@ -202,22 +239,44 @@ struct NativeTaskList: View {
                         }.onMove { indices, destination in move(group, indices: indices, destination: destination) }.moveDisabled(sort != .manual || !store.canWrite)
                     }
                 } header: {
-                    if !group.title.isEmpty { Button { withAnimation { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } } } label: { HStack(spacing: 7) { Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .semibold)); Text(group.title).font(.system(size: 14, weight: .semibold)); Text("\(group.items.count)").font(.system(size: 12)).foregroundStyle(.secondary); Spacer() }.textCase(nil).foregroundStyle(group.id == "overdue" ? Color.red : Color.primary).padding(.vertical, 3) }.buttonStyle(.plain) }
+                    if !group.title.isEmpty { Button { withAnimation { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } } } label: { HStack(spacing: 7) { Text(group.title).font(.system(size: 13, weight: .semibold)); Text("\(group.items.count)").font(.system(size: 12)).foregroundStyle(.secondary); Spacer(); Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary) }.textCase(nil).foregroundStyle(group.id == "overdue" ? Color.red : Color.primary).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(.plain) }
                 }
             }
-            Color.clear.frame(height: 64).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            Color.clear.frame(height: 76).listRowBackground(Color.clear).listRowSeparator(.hidden)
         }.listStyle(.insetGrouped).contentMarginsCompat().scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively).refreshable { await store.refresh() }.environment(\.editMode, .constant(sort == .manual ? .active : .inactive))
     }
     private var emptyState: some View {
         Section { VStack(spacing: 12) { Image(systemName: search.isEmpty ? (scope == .today ? "sun.max" : "checkmark.circle") : "magnifyingglass").font(.system(size: 36, weight: .light)).foregroundStyle(nativeBlue.opacity(0.65)).padding(20).background(nativeBlue.opacity(0.06), in: Circle()); Text(search.isEmpty ? "Tudo em ordem" : "Nada encontrado").font(.system(size: 19, weight: .semibold)); Text(search.isEmpty ? store.platform.text("emptyTasks", fallback: "Adicione no campo acima ou no botão +.\nEnter adiciona e deixa pronto para a próxima.") : "Tente outras palavras ou limpe os filtros.").font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center); if store.editableCategories.isEmpty { Button("Criar categoria") { editingCategory = nil; categoryEditor = true }.buttonStyle(.borderedProminent) } }.frame(maxWidth: .infinity).padding(.vertical, 25) }.listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
     private var summaries: some View {
-        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 7) { summary(.all, label: "Tudo"); summary(.today, label: "hoje"); summary(.overdue, label: "atrasadas"); summary(.upcoming, label: "próximas") }.padding(.vertical, 3) }
+        ViewThatFits(in: .horizontal) {
+            summaryStrip
+            ScrollView(.horizontal, showsIndicators: false) { summaryStrip }
+        }
+    }
+    private var summaryStrip: some View {
+        HStack(spacing: 0) {
+            summary(.all, label: "Tudo")
+            Spacer(minLength: 6)
+            summary(.today, label: "hoje")
+            Spacer(minLength: 6)
+            summary(.overdue, label: "atrasadas")
+            Spacer(minLength: 6)
+            summary(.upcoming, label: "próximas")
+        }.padding(.horizontal, 3)
     }
     private func summary(_ value: TaskScope, label: String) -> some View { let count = store.taskIndex.scopes[value.key] ?? 0; return Button { choose(value) } label: { summaryPill(count, label, active: category.isEmpty && scope == value, alert: value == .overdue && count > 0) }.buttonStyle(.plain) }
-    private func summaryPill(_ count: Int, _ label: String, active: Bool, alert: Bool) -> some View { HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(count)").font(.system(size: 16, weight: .bold)).foregroundStyle(alert ? .red : .primary); Text(label).font(.system(size: 12)).foregroundStyle(.secondary) }.padding(.horizontal, 12).padding(.vertical, 9).background(active ? nativeBlue.opacity(0.08) : nativePaper, in: Capsule()) }
+    private func summaryPill(_ count: Int, _ label: String, active: Bool, alert: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text("\(count)").font(.system(size: 15, weight: .bold)).monospacedDigit()
+                .foregroundStyle(alert ? Color.red : active ? nativeBlue : Color.primary)
+            Text(label).font(.system(size: 12, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? nativeBlue : Color.secondary)
+        }.fixedSize(horizontal: true, vertical: false).frame(minHeight: 44).contentShape(Rectangle())
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
     private var quickAdd: some View {
-        VStack(alignment: .leading, spacing: 7) { HStack(spacing: 10) { Image(systemName: "plus").foregroundStyle(nativeBlue); TextField("Adicionar tarefa…", text: $quick).font(.system(size: 16)).focused($quickFocused).submitLabel(.done).onSubmit { addQuick() }.disabled(adding); if adding { ProgressView() } else if !quick.isEmpty { Button { addQuick() } label: { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 32, height: 32).background(nativeBlue, in: Circle()) }.disabled(store.working) } }.padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 48).background(nativePaper, in: RoundedRectangle(cornerRadius: 14)) }
+        VStack(alignment: .leading, spacing: 7) { HStack(spacing: 10) { Image(systemName: "plus").foregroundStyle(nativeBlue); TextField("Adicionar tarefa…", text: $quick).font(.system(size: 16)).focused($quickFocused).submitLabel(.done).onSubmit { addQuick() }.disabled(adding); if adding { ProgressView() } else if !quick.isEmpty { Button { addQuick() } label: { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).frame(width: 32, height: 32).background(nativeBlue, in: Circle()) }.disabled(store.working) } }.padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 46).nativeSurface() }
     }
     private var drawerContent: some View {
         VStack(spacing: 0) {
@@ -395,23 +454,24 @@ struct NativeTaskRow: View {
     var select: () -> Void = {}
     var onOpen: (() -> Void)? = nil
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 4) {
             if task.isNote && !selecting {
                 Image(systemName: "note.text").font(.system(size: 20)).foregroundStyle(nativeBlue)
                     .frame(width: 32, height: 44).accessibilityLabel("Nota")
             } else {
-                Button { if selecting { select() } else { Task { await store.complete(task) } } } label: { Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 23, weight: .light)).foregroundStyle(task.isDone ? Color.secondary.opacity(0.6) : nativeBlue).frame(width: 32, height: 44) }.disabled(!selecting && (!store.canEdit(task) || !["todo", "doing", "done"].contains(task.status))).accessibilityLabel(selecting ? "Selecionar " + task.title : task.isDone ? "Reabrir " + task.title : task.completionLabel + " " + task.title)
+                Button { if selecting { select() } else { Task { await store.complete(task) } } } label: { Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : task.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 21, weight: .light)).foregroundStyle(task.isDone ? Color.secondary.opacity(0.6) : nativeBlue).frame(width: 40, height: 44).contentShape(Rectangle()) }.disabled(!selecting && (!store.canEdit(task) || !["todo", "doing", "done"].contains(task.status))).accessibilityLabel(selecting ? "Selecionar " + task.title : task.isDone ? "Reabrir " + task.title : task.completionLabel + " " + task.title)
             }
             Button { if selecting { select() } else if let onOpen { onOpen() } else { store.openedTask = task } } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) { if store.taskLocked(task.id) { Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityLabel("Conteúdo protegido") }; if task.fields.flag("pinned") { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(nativeBlue) }; Text(task.title).font(.system(size: 16 * store.layout.textScale * accessibleScale, weight: .medium)).strikethrough(task.isDone).foregroundStyle(task.isDone ? Color(uiColor: .secondaryLabel) : Color(uiColor: .label)).multilineTextAlignment(.leading) }
+                    HStack(alignment: .firstTextBaseline, spacing: 5) { if store.taskLocked(task.id) { Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityLabel("Conteúdo protegido") }; if task.fields.flag("pinned") { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(nativeBlue) }; Text(task.title).font(.system(size: 15 * store.layout.textScale * accessibleScale, weight: .medium)).strikethrough(task.isDone).foregroundStyle(task.isDone ? Color(uiColor: .secondaryLabel) : Color(uiColor: .label)).multilineTextAlignment(.leading) }
                     if !task.fields.text("body").isEmpty { Text(task.fields.text("body")).font(.system(size: 12)).foregroundStyle(Color(uiColor: .secondaryLabel)).lineLimit(2).multilineTextAlignment(.leading) }
                     ViewThatFits(in: .horizontal) { HStack(spacing: 9) { dateMeta; otherMeta }; VStack(alignment: .leading, spacing: 4) { dateMeta; otherMeta } }
                     if store.layout.taskShowAmounts, let pending = task.pendingAmount { Text("Total pendente " + NativeDate.money(pending)).font(.system(size: 12)).foregroundStyle(Color(uiColor: .secondaryLabel)) }
                     if store.layout.taskShowTags && !task.tags.isEmpty { Text(task.tags.map { "#" + $0 }.joined(separator: "  ")).font(.system(size: 11)).foregroundStyle(nativeBlue.opacity(0.85)) }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle())
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4).frame(minHeight: 44).contentShape(Rectangle())
             }
-        }.buttonStyle(.borderless).padding(.vertical, 1)
+            if !selecting { Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary).accessibilityHidden(true) }
+        }.buttonStyle(.borderless)
     }
     @ViewBuilder private var dateMeta: some View { if let date = task.listDate, !task.checks.contains(where: { $0.date != nil }) { Label(NativeDateLabel.text(date), systemImage: "calendar").font(.system(size: 12)).foregroundStyle(task.isOverdue() ? Color.red : Calendar.current.isDateInToday(date) ? nativeBlue : Color(uiColor: .secondaryLabel)) } }
     private var otherMeta: some View { HStack(spacing: 9) { if showCategory && store.layout.taskShowCategory { HStack(spacing: 4) { Circle().fill(Color(nativeHex: store.taskIndex.categories[task.categoryID]?.fields.text("color") ?? "#1f6feb")).frame(width: 5, height: 5); Text(store.category(task)).lineLimit(1) } }; if !task.checks.isEmpty { Label("\(task.checks.filter(\.done).count)/\(task.checks.count)", systemImage: "checklist") }; if task.fields["repeat"]?.object.text("frequency") != "none", task.fields["repeat"] != nil { Image(systemName: "repeat") }; if task.paused { Text("Pausada") } }.font(.system(size: 12)).foregroundStyle(Color(uiColor: .secondaryLabel)) }
@@ -426,10 +486,10 @@ struct NativeCalendarGrid: View {
     static func dates(_ task: NativeTask) -> [Date] { NativeTaskIndex.dates(task) }
     private var days: [Date] { let base = week ? calendar.startOfDay(for: selection) : calendar.date(from: calendar.dateComponents([.year, .month], from: month))!; let start = calendar.date(byAdding: .day, value: -(calendar.component(.weekday, from: base) - 1), to: base)!; return (0..<(week ? 7 : 42)).map { calendar.date(byAdding: .day, value: $0, to: start)! } }
     var body: some View {
-        VStack(spacing: 14) {
-            HStack { Text(month.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "pt_BR"))).capitalized).font(.system(size: 19, weight: .bold)); Spacer(); Menu { Button("Mês") { week = false }; Button("Semana") { week = true } } label: { Label(week ? "Semana" : "Mês", systemImage: "chevron.down").font(.system(size: 12)) } }
+        VStack(spacing: 9) {
+            HStack { Text(month.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "pt_BR"))).capitalized).font(.system(size: 17, weight: .semibold)); Spacer(); Menu { Button("Mês") { week = false }; Button("Semana") { week = true } } label: { Label(week ? "Semana" : "Mês", systemImage: "chevron.down").font(.system(size: 12)) } }
             HStack { Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32) }; Button("Hoje") { selection = Date(); month = selection }.font(.system(size: 13)); Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32) }; Spacer() }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 7) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 4) {
                 ForEach(["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"], id: \.self) { Text($0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary) }
                 ForEach(days, id: \.self) { day in let selected = calendar.isDate(day, inSameDayAs: selection)
                     Button { selection = day } label: { VStack(spacing: 3) { Text("\(calendar.component(.day, from: day))").font(.system(size: 14, weight: selected || calendar.isDateInToday(day) ? .semibold : .regular)).frame(width: 30, height: 30).background(selected ? nativeBlue : .clear, in: Circle()).foregroundStyle(selected ? Color.white : calendar.isDateInToday(day) ? nativeBlue : Color.primary); HStack(spacing: 2) { ForEach(0..<min(3, count(day)), id: \.self) { _ in Circle().fill(nativeBlue.opacity(0.6)).frame(width: 3, height: 3) } }.frame(height: 3) }.frame(maxWidth: .infinity).opacity(calendar.isDate(day, equalTo: month, toGranularity: .month) || week ? 1 : 0.35) }.buttonStyle(.plain).accessibilityLabel(day.formatted(date: .complete, time: .omitted) + ", \(count(day)) tarefas")
@@ -437,7 +497,7 @@ struct NativeCalendarGrid: View {
                 }
             }
             HStack { Text(selection.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "pt_BR"))).capitalized).font(.system(size: 14, weight: .semibold)); Spacer() }.padding(.top, 5)
-        }.padding(14).background(nativePaper, in: RoundedRectangle(cornerRadius: 14)).accessibilityIdentifier("calendar-grid")
+        }.padding(12).nativeSurface().accessibilityIdentifier("calendar-grid")
     }
     private func newTask(_ day: Date) {
         guard let id = store.editableCategories.first(where: { $0.id == categoryID })?.id ?? store.editableCategories.first?.id else { return }
@@ -448,5 +508,5 @@ struct NativeCalendarGrid: View {
     private func step(_ amount: Int) { if week { selection = calendar.date(byAdding: .day, value: amount * 7, to: selection)!; month = selection } else { month = calendar.date(byAdding: .month, value: amount, to: month)!; selection = calendar.date(from: calendar.dateComponents([.year, .month], from: month))! } }
 }
 extension View {
-    @ViewBuilder func contentMarginsCompat() -> some View { if #available(iOS 17.0, *) { self.contentMargins(.top, 4, for: .scrollContent).listSectionSpacing(12) } else { self } }
+    @ViewBuilder func contentMarginsCompat() -> some View { if #available(iOS 17.0, *) { self.contentMargins(.top, 4, for: .scrollContent).listSectionSpacing(7) } else { self } }
 }

@@ -108,12 +108,20 @@ struct NativeSimTabBar: View {
     let layout: NativeLayoutPreferences
     let selected: String
     var body: some View {
-        HStack {
-            ForEach(layout.tabOrder, id: \.self) { key in
-                VStack(spacing: 3) { Image(systemName: NativeAppSection(key: key).icon).font(.system(size: 21)); Text(store.platform.label(key)).font(.system(size: 10, weight: .medium)) }
-                    .foregroundStyle(key == selected ? nativeBlue : Color.secondary).frame(maxWidth: .infinity)
-            }
-        }.padding(.top, 8).padding(.bottom, 28).background(.bar)
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            HStack(spacing: 3) {
+                ForEach(layout.tabOrder.filter { store.platform.visibleMenu.contains($0) }, id: \.self) { key in
+                    VStack(spacing: 2) {
+                        Image(systemName: NativeAppSection(key: key).icon).font(.system(size: 18, weight: .medium))
+                        Text(store.platform.label(key)).font(.caption2.weight(.medium)).lineLimit(1)
+                    }.foregroundStyle(key == selected ? nativeBlue : Color.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(key == selected ? nativeBlue.opacity(0.12) : .clear, in: Capsule())
+                }
+            }.padding(4).frame(maxWidth: 258).nativeGlass()
+            NativeAddSymbol()
+        }.padding(.horizontal, 19).padding(.bottom, 30)
     }
 }
 
@@ -225,15 +233,23 @@ struct NativeSimExpenses: View {
     }
     private func icon(_ type: String) -> String { type == "card" ? "creditcard.fill" : type == "home" ? "house.fill" : "wallet.pass.fill" }
     private func mini(_ e: NativeSimExpense) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 3) { if layout.cardShowIcon { Image(systemName: icon(e.type)).font(.system(size: 13)).foregroundStyle(e.accent) }; Spacer(minLength: 0); Circle().fill(e.paid ? Color.green : .orange).frame(width: 5, height: 5) }
-            Text(e.name).font(.system(size: 11 * t, weight: .semibold)).lineLimit(2).frame(height: 30 * t, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
-            Text(NativeFinanceFormat.money(e.value)).font(.system(size: (layout.cardColumns == 4 ? 13 : 16) * t, weight: .bold, design: layout.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6)
-            if layout.cardShowType { Text(e.type == "card" ? "Cartão" : e.type == "home" ? "Casa" : "Outros").font(.system(size: 9)).foregroundStyle(.secondary) }
-            if layout.cardShowActions { HStack { Text(e.paid ? "Paga" : "Pendente").font(.system(size: 9)); Spacer(minLength: 0); Image(systemName: "ellipsis").font(.system(size: 10)) }.foregroundStyle(.secondary) }
-        }.padding(layout.cardColumns == 4 ? 8 : 10).frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-            .background(nativePaper, in: RoundedRectangle(cornerRadius: min(14, layout.cardRadius)))
-            .overlay(alignment: .top) { Capsule().fill(e.accent).frame(height: 3).padding(.horizontal, 12) }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                if layout.cardShowIcon { Image(systemName: icon(e.type)).font(.system(size: 13)).foregroundStyle(e.accent) }
+                Text(e.name).font(.system(size: 12 * t, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.85)
+            }.frame(minHeight: 18)
+            Text(NativeFinanceFormat.money(e.value)).font(.system(size: (layout.cardColumns == 4 ? 13 : 15) * t, weight: .semibold, design: layout.roundedValues ? .rounded : .default)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            if layout.cardShowType { Text(e.type == "card" ? "Cartão" : e.type == "home" ? "Casa" : "Outros").font(.system(size: 10)).foregroundStyle(.secondary) }
+            HStack(spacing: 4) {
+                Circle().fill(e.paid ? Color.green : .orange).frame(width: 5, height: 5)
+                if layout.cardShowActions {
+                    Text(e.paid ? "100% paga" : "Pendente").lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    if layout.cardColumns < 4 { Image(systemName: "ellipsis") }
+                }
+            }.font(.system(size: 10)).foregroundStyle(.secondary)
+        }.padding(layout.cardColumns == 4 ? 7 : 10).frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+            .background(e.paid ? Color.green.opacity(0.09) : nativePaper, in: RoundedRectangle(cornerRadius: min(14, layout.cardRadius)))
     }
     private func full(_ e: NativeSimExpense) -> some View {
         let compact = layout.cardStyle == "compact" || layout.cardColumns == 2
@@ -294,9 +310,9 @@ struct NativeSimAgenda: View {
                 }.font(.system(size: 20)).padding(.horizontal, 16).padding(.bottom, 6)
                 HStack(spacing: 6) {
                     ForEach(["list", "calendar", "habits"], id: \.self) { key in
-                        Label(["list": "Categorias", "calendar": "Calendário", "habits": "Hábitos"][key] ?? key, systemImage: ["list": "list.bullet", "calendar": "calendar", "habits": "target"][key] ?? "circle").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 8).foregroundStyle(layout.taskDefaultView == key ? nativeBlue : Color.secondary).background(layout.taskDefaultView == key ? nativeBlue.opacity(0.1) : Color.clear, in: Capsule())
+                        Label(["list": "Categorias", "calendar": "Calendário", "habits": "Hábitos"][key] ?? key, systemImage: ["list": "list.bullet", "calendar": "calendar", "habits": "target"][key] ?? "circle").font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 34).foregroundStyle(layout.taskDefaultView == key ? nativeBlue : Color.secondary).background(layout.taskDefaultView == key ? nativePaper : Color.clear, in: RoundedRectangle(cornerRadius: 11))
                     }
-                }.padding(.horizontal, 14).padding(.bottom, 6)
+                }.padding(3).background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 14).padding(.bottom, 6)
                 VStack(alignment: .leading, spacing: 10) {
                     if layout.taskShowSummaries {
                         HStack(spacing: 7) { pill(store.taskIndex.scopes["all"] ?? tasks.count, "Tudo", active: true); pill(store.taskIndex.scopes["today"] ?? 0, "hoje"); pill(store.taskIndex.scopes["overdue"] ?? 0, "atrasadas", alert: true); pill(store.taskIndex.scopes["next"] ?? 0, "próximas") }
@@ -312,7 +328,7 @@ struct NativeSimAgenda: View {
                     if layout.taskShowCompleted { HStack(spacing: 7) { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)); Text("Concluídas").font(.system(size: 14, weight: .semibold)); Spacer() }.padding(.horizontal, 4) }
                 }.padding(.horizontal, 14).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
-            HStack { Spacer(); Image(systemName: "plus").font(.system(size: 24, weight: .medium)).foregroundStyle(.white).frame(width: 54, height: 54).background(nativeBlue, in: Circle()).shadow(color: nativeBlue.opacity(0.28), radius: 10, y: 5) }.padding(.trailing, 20).padding(.bottom, layout.showBottomBar ? 90 : 30)
+            if !layout.showBottomBar { HStack { Spacer(); NativeAddSymbol() }.padding(.trailing, 20).padding(.bottom, 30) }
             if layout.showBottomBar { NativeSimTabBar(store: store, layout: layout, selected: "tasks") }
         }
     }

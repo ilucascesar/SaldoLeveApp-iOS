@@ -100,7 +100,8 @@ struct NativeFinanceExpenseDetail: View {
                         Button { route = .init(kind: "transactionDetail", fields: transaction.fields) } label: { NativeFinanceTransactionRow(data: data, transaction: transaction.fields) }.foregroundStyle(.primary)
                     }
                 } header: { Text("Lançamentos") }
-            }.navigationTitle(expense.text("name")).navigationBarTitleDisplayMode(.inline)
+            }.scrollContentBackground(.hidden).background(nativeCanvas).contentMarginsCompat()
+                .navigationTitle(expense.text("name")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Fechar") { dismiss() } }
                 .sheet(item: $route) { NativeFinanceModal(finance: finance, route: $0) }
                 .confirmationDialog(expense["active"] == .bool(false) ? "Reativar despesa?" : "Desativar despesa?", isPresented: $deactivate, titleVisibility: .visible) {

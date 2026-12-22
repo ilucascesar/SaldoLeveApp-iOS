@@ -187,7 +187,8 @@ final class InteractionTests: XCTestCase {
         app.navigationBars.buttons["Layout e personalização"].firstMatch.tap()
         app.navigationBars.buttons["Configurações"].firstMatch.tap()
         app.buttons["Fechar"].firstMatch.tap()
-        app.tabBars.buttons["Despesas"].tap()
+        let expenses = app.buttons["dock-dashboard"]
+        if expenses.exists { expenses.tap() } else { app.tabBars.buttons["Despesas"].tap() }
         XCTAssertFalse(app.staticTexts["Pendências do mês"].exists, "The dashboard renders the confirmed hidden section")
     }
     func testETaskDrawerKeepsOnlyThreeFixedScopes() {
