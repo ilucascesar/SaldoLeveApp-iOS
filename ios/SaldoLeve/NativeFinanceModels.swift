@@ -43,6 +43,36 @@ struct NativeFinanceSnapshot: Codable {
     }
 }
 
+// Aviso do cartão: hora da última mudança do valor e fechamento informado pelo banco.
+struct NativeInvoiceBankNote: Equatable {
+    var updated = ""
+    var updatedShort = ""
+    var closed = ""
+    var closedShort = ""
+    init?(_ invoice: JSONObject?) {
+        guard let bank = invoice?["bank"]?.object else { return nil }
+        if let date = ISO8601DateFormatter().date(from: bank.text("changedAt")) {
+            let day = Self.format(date, "dd/MM"), time = Self.format(date, "HH:mm")
+            updated = "Valor atualizado em \(day) às \(time)"
+            updatedShort = "Atualizado \(day) \(time)"
+        }
+        if bank.flag("closed") {
+            let closedOn = NativeFinanceFormat.date(bank.text("closedOn")).map { Self.format($0, "dd/MM") }
+            let due = NativeFinanceFormat.date(bank.text("dueDate")).map { Self.format($0, "dd/MM") }
+            closed = "Fatura fechada" + (closedOn.map { " em " + $0 } ?? "") + (due.map { " · vence " + $0 } ?? "")
+            closedShort = "Fechada" + (closedOn.map { " " + $0 } ?? "")
+        }
+        if updated.isEmpty && closed.isEmpty { return nil }
+    }
+    private static func format(_ date: Date, _ pattern: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.timeZone = TimeZone(identifier: "America/Sao_Paulo")
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
+}
+
 enum NativeFinanceFormat {
     static func money(_ value: Double) -> String { value.formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR"))) }
     static func input(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(2)).grouping(.never).locale(Locale(identifier: "pt_BR"))) }

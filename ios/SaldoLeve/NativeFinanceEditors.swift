@@ -52,6 +52,7 @@ struct NativeFinanceExpenseDetail: View {
                 if expense.text("type") == "card" {
                     Section("Fatura de \(NativeFinanceFormat.month(data.month))") {
                         LabeledContent("Fatura informada", value: data.invoice(expenseID).map { NativeFinanceFormat.money($0.decimal("total")) } ?? "Não informada")
+                        NativeInvoiceBankNoteView(invoice: data.invoice(expenseID))
                         LabeledContent("Parcelas", value: NativeFinanceFormat.money(calculation.decimal("installments")))
                         LabeledContent("Outros gastos", value: data.invoice(expenseID).map { NativeFinanceFormat.money(max(0, $0.decimal("total") - calculation.decimal("installments"))) } ?? "—")
                         Button("Informar ou atualizar fatura") { route = .init(kind: "invoice", fields: expense) }.disabled(!finance.canWrite)

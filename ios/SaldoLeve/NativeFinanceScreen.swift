@@ -301,6 +301,7 @@ struct NativeWebExpenseCard: View {
             if p.cardShowShare && e.flag("shared") {
                 VStack(alignment: .leading, spacing: 5) { Text("Sua parte: " + NativeFinanceFormat.money(c.decimal("considered"))).font(.system(size: 12 * p.textScale, weight: .semibold)); if progress.flag("ledger") { Text("Pago: " + NativeFinanceFormat.money(progress.decimal("paidCents") / 100) + " · Falta: " + NativeFinanceFormat.money(progress.decimal("pendingCents") / 100)).font(.system(size: 11)).foregroundStyle(.secondary) } }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
             }
+            if e.text("type") == "card" { NativeInvoiceBankNoteView(invoice: data.invoice(expenseID), compact: compact) }
             if p.cardShowBreakdown && !compact && e.text("type") == "card" {
                 HStack(spacing: 12) { breakdown("Fatura", data.invoice(expenseID).map { NativeFinanceFormat.money($0.decimal("total")) } ?? "Não informada"); breakdown("Parcelas", NativeFinanceFormat.money(c.decimal("installments"))); breakdown("Outros gastos", data.invoice(expenseID).map { NativeFinanceFormat.money(max(0, $0.decimal("total") - c.decimal("installments"))) } ?? "—") }
             }
@@ -325,6 +326,7 @@ struct NativeWebExpenseCard: View {
                     if paymentStatus.complete { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 }.font(.system(size: 11 * p.textScale, weight: .semibold))
                 Text(NativeFinanceFormat.money(c.decimal("integral"))).font(.system(size: 14 * p.textScale, weight: .bold)).lineLimit(1).minimumScaleFactor(0.65)
+                if e.text("type") == "card" { NativeInvoiceBankNoteView(invoice: data.invoice(expenseID), compact: true) }
                 if p.cardShowType { Text(NativeFinanceFormat.expenseType(e.text("type"))).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 if p.cardShowShare && e.flag("shared") {
                     Text("Sua parte · " + NativeFinanceFormat.money(c.decimal("considered"))).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
@@ -349,6 +351,7 @@ struct NativeWebExpenseCard: View {
                 Text(NativeFinanceFormat.money(c.decimal("integral")))
                     .font(.system(size: (p.cardColumns == 4 ? 13 : 15) * p.textScale, weight: .semibold, design: p.roundedValues ? .rounded : .default))
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                if e.text("type") == "card" { NativeInvoiceBankNoteView(invoice: data.invoice(expenseID), compact: true) }
                 if p.cardShowType {
                     Text(e.text("type") == "card" ? "Cartão" : e.text("type") == "home" ? "Casa" : "Outros")
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)

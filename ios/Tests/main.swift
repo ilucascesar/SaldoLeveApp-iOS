@@ -212,6 +212,12 @@ do { _ = try NativeFinanceFormat.shares(["1":"50","2":"49,99"], ids:["1","2"]); 
 check(NativeFinanceFormat.date("2027-02-31") == nil, "Finance dates must be strict")
 let widgetRoundTrip = try JSONDecoder().decode(SaldoWidgetFeed.self, from: JSONEncoder().encode(SaldoWidgetFeed.sample))
 check(widgetRoundTrip.items[0].deepLink.absoluteString.contains("saldoleve://tasks?id=1"), "Widgets must open the native task without putting credentials into URLs")
+let openInvoice: JSONObject = ["bank": .object(["changedAt": .string("2026-12-23T01:45:03+00:00"), "closed": .bool(false), "closedOn": .null, "dueDate": .null])]
+let openNote = NativeInvoiceBankNote(openInvoice)
+check(openNote?.updated == "Valor atualizado em 22/12 às 22:45" && openNote?.closed == "", "Invoice update time uses the Brazilian time zone")
+let closedInvoice: JSONObject = ["bank": .object(["changedAt": .null, "closed": .bool(true), "closedOn": .string("2026-12-29"), "dueDate": .string("2027-01-06")])]
+check(NativeInvoiceBankNote(closedInvoice)?.closed == "Fatura fechada em 29/12 · vence 06/01", "Closed invoice shows closing and due dates")
+check(NativeInvoiceBankNote(["total": .number(10)]) == nil && NativeInvoiceBankNote(nil) == nil, "Invoices without bank data stay unchanged")
 print("Finance and widget models: periods, pending changes, server totals, share precision, dates and native links passed.")
 
 let layoutDefaults = UserDefaults(suiteName: "SaldoLeve.LayoutTests")!

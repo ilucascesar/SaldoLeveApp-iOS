@@ -5,6 +5,30 @@ struct NativeFinanceRoute: Identifiable {
     let kind: String
     var fields: JSONObject = [:]
 }
+struct NativeInvoiceBankNoteView: View {
+    let invoice: JSONObject?
+    var compact = false
+    var body: some View {
+        if let note = NativeInvoiceBankNote(invoice) {
+            VStack(alignment: .leading, spacing: compact ? 2 : 5) {
+                if !note.closed.isEmpty {
+                    if compact {
+                        Label(note.closedShort, systemImage: "lock.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.orange).lineLimit(1).minimumScaleFactor(0.7)
+                    } else {
+                        Label(note.closed, systemImage: "lock.fill").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                        Text("Novas compras ficam para o próximo mês.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !note.updated.isEmpty {
+                    Text(compact ? note.updatedShort : note.updated).font(compact ? .system(size: 9) : .caption).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([note.closed, note.updated].filter { !$0.isEmpty }.joined(separator: ". "))
+        }
+    }
+}
 struct NativeExpenseCard: View {
     @ObservedObject var finance: NativeFinanceStore
     let expenseID: String
