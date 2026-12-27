@@ -131,7 +131,7 @@ struct NativeLayoutDetail: View {
                 Picker("Ordenar despesas", selection: $layout.expenseOrder) { Text("Ordem do sistema").tag("manual"); Text("Nome").tag("name"); Text("Maior valor").tag("amount"); Text("Pendentes primeiro").tag("pending") }
                 Picker("Agrupar", selection: $layout.expenseGrouping) { Text("Sem grupos").tag("none"); Text("Tipo").tag("type"); Text("Situação").tag("status") }
                 Picker("Filtro inicial", selection: $layout.expenseDefaultFilter) { Text("Todas").tag("all"); Text("Ativas").tag("active"); Text("Pendentes").tag("pending"); Text("Pagas").tag("paid"); Text("Desativadas").tag("inactive") }
-                Text("No menu ⋯ de cada card, fixe as despesas que quer manter no início.").font(.footnote).foregroundStyle(.secondary)
+                Text("Aperte e segure um card para fixar a despesa no início.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Formato por tipo de despesa") {
                 ForEach(["home", "card", "other"], id: \.self) { type in

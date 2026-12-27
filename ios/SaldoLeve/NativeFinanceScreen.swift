@@ -72,24 +72,27 @@ struct NativeFinanceScreen: View {
     }
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
-            if secondary { Button("Fechar") { dismiss() } }
-            else { Button { store.menuOpen = true } label: { Image(systemName: "line.3.horizontal") }.accessibilityLabel("Menu do aplicativo") }
+            Menu { screenOptions } label: {
+                if secondary { Text("Fechar") } else { Image(systemName: "line.3.horizontal") }
+            } primaryAction: {
+                if secondary { dismiss() } else { store.menuOpen = true }
+            }.accessibilityLabel(secondary ? "Fechar" : "Menu do aplicativo").accessibilityHint("Toque e segure para mais opções.")
         }
         ToolbarItemGroup(placement: .navigationBarTrailing) {
-            Menu {
-                Button(store.valuesHidden ? "Mostrar valores" : "Ocultar valores") { store.toggleValuesHidden() }
-                Button("Configurações") { route = .init(kind: "settings") }
-                Button("Próximas faturas") { route = .init(kind: "future") }
-                Button("Meses fechados") { route = .init(kind: "closures") }
-                Button("Lançar fatura (PDF, CSV ou OFX)") { route = .init(kind: "invoiceFlow") }.disabled(!finance.canWrite)
-                Button("Panorama das faturas") { route = .init(kind: "panorama") }
-                Button("Informar renda") { route = .init(kind: "income") }.disabled(!finance.canWrite)
-                Button("Fechar mês") { route = .init(kind: "close") }.disabled(!finance.canWrite)
-                Button("Exportar lançamentos CSV") { export("lancamentos") }
-                Button("Exportar resumo mensal CSV") { export("meses") }
-            } label: { Image(systemName: "ellipsis.circle") }
             if !floatingBar { addMenu }
         }
+    }
+    @ViewBuilder private var screenOptions: some View {
+            Button(store.valuesHidden ? "Mostrar valores" : "Ocultar valores") { store.toggleValuesHidden() }
+            Button("Configurações") { route = .init(kind: "settings") }
+            Button("Próximas faturas") { route = .init(kind: "future") }
+            Button("Meses fechados") { route = .init(kind: "closures") }
+            Button("Lançar fatura (PDF, CSV ou OFX)") { route = .init(kind: "invoiceFlow") }.disabled(!finance.canWrite)
+            Button("Panorama das faturas") { route = .init(kind: "panorama") }
+            Button("Informar renda") { route = .init(kind: "income") }.disabled(!finance.canWrite)
+            Button("Fechar mês") { route = .init(kind: "close") }.disabled(!finance.canWrite)
+            Button("Exportar lançamentos CSV") { export("lancamentos") }
+            Button("Exportar resumo mensal CSV") { export("meses") }
     }
     private var addMenu: some View {
         Menu {
@@ -284,6 +287,7 @@ struct NativeWebExpenseCard: View {
             else if p.cardColumns >= 3 { miniCard }
             else { fullCard }
         }
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: p.cardStyle == "compact" ? min(12, p.cardRadius) : p.cardColumns >= 3 ? min(14, p.cardRadius) : p.cardRadius, style: .continuous))
             .contextMenu { actions }
             .accessibilityIdentifier("expense-card-" + expenseID)
     }
@@ -293,8 +297,6 @@ struct NativeWebExpenseCard: View {
                 if p.cardShowIcon { Image(systemName: e.text("type") == "card" ? "creditcard.fill" : e.text("type") == "home" ? "house.fill" : "wallet.pass.fill").font(.system(size: 15)).foregroundStyle(accent).frame(width: 32, height: 32).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                 Button { open("detail") } label: { VStack(alignment: .leading, spacing: 4) { Text(e.text("name")).font(.system(size: (compact ? 15 : 17) * p.textScale, weight: .semibold)).multilineTextAlignment(.leading); if p.cardShowType { Text(NativeFinanceFormat.expenseType(e.text("type"))).font(.system(size: 11 * p.textScale)).foregroundStyle(.secondary).multilineTextAlignment(.leading) } }.frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(.plain)
                 if paymentStatus.complete { NativePaidStamp() }
-                Menu { actions
-                } label: { Image(systemName: "ellipsis").frame(width: 24, height: 30).foregroundStyle(.secondary) }.accessibilityLabel("Opções de " + e.text("name"))
             }
             Button { open("detail") } label: { Text(NativeFinanceFormat.money(c.decimal("integral"))).font(.system(size: (compact ? 21 : 25) * p.textScale, weight: .bold, design: p.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(.plain)
             HStack(spacing: 5) { Circle().fill(data.paid(expenseID) ? Color.green : .orange).frame(width: 6, height: 6); Text(e["active"] == .bool(false) ? "Desativada" : data.paid(expenseID) ? "Paga" : "Pendente").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary); if p.pinnedExpenses.contains(expenseID) { Spacer(); Image(systemName: "pin.fill").font(.caption2).foregroundStyle(accent) } }
@@ -368,7 +370,6 @@ struct NativeWebExpenseCard: View {
                         Text(e["active"] == .bool(false) ? "Inativa" : paymentStatus.complete ? "100% paga" : "Pendente")
                             .lineLimit(1).minimumScaleFactor(0.8)
                         Spacer(minLength: 0)
-                        if p.cardColumns < 4 { Image(systemName: "ellipsis") }
                     }
                 }.font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             }.padding(p.cardColumns == 4 ? 7 : 10).frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)

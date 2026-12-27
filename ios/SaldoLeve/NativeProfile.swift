@@ -116,9 +116,8 @@ struct NativeHabitsView: View {
                     Button { log(record, day: day, value: progress >= goal ? 0 : progress + 1) } label: { ZStack { Circle().stroke(nativeBlue.opacity(0.13), lineWidth: 3); Circle().trim(from: 0, to: min(1, Double(progress) / Double(goal))).stroke(nativeBlue, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90)); Image(systemName: progress >= goal ? "checkmark" : "plus").font(.system(size: 16, weight: .medium)) }.frame(width: 36, height: 36).padding(4) }.disabled(!store.canWrite)
                     VStack(alignment: .leading, spacing: 5) { Text(record.fields.text("name")).font(.system(size: 16, weight: .medium)); Text("\(progress)/\(goal) \(record.fields.text("unit"))").font(.system(size: 12)).foregroundStyle(.secondary) }
                     Spacer()
-                    Button { editing = record } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 32, height: 44) }.disabled(!store.canWrite).accessibilityLabel("Editar hábito")
-                }.buttonStyle(.borderless).padding(.vertical, 5)
-                    .contextMenu { Button("Editar hábito") { editing = record }; Button(progress >= goal ? "Reabrir hoje" : "Concluir hoje") { log(record, day: day, value: progress >= goal ? 0 : goal) }.disabled(!store.canWrite) }
+                }.buttonStyle(.borderless).padding(.vertical, 5).contentShape(Rectangle())
+                    .contextMenu { Button("Editar hábito") { editing = record }.disabled(!store.canWrite); Button(progress >= goal ? "Reabrir hoje" : "Concluir hoje") { log(record, day: day, value: progress >= goal ? 0 : goal) }.disabled(!store.canWrite) }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button("Editar") { editing = record }.tint(nativeBlue) }
                     .swipeActions(edge: .leading, allowsFullSwipe: false) { Button(progress >= goal ? "Reabrir" : "Concluir") { log(record, day: day, value: progress >= goal ? 0 : goal) }.tint(.green).disabled(!store.canWrite) }
             }

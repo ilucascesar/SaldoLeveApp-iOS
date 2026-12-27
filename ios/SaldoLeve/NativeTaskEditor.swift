@@ -123,46 +123,14 @@ struct NativeTaskEditor: View {
     private var editor: some View {
         NavigationStack {
             synchronizedList
-            .navigationTitle(task.isNote ? (task.id.isEmpty ? "Nova nota" : "Nota") : (task.id.isEmpty ? "Adicionar tarefa" : store.category(task))).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(editorTitle).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { close() }.disabled(closing || loading) }
+                ToolbarItem(placement: .principal) { editorTitleMenu }
                 ToolbarItem(placement: .confirmationAction) { if editable { Button(task.id.isEmpty && !task.isNote ? "Adicionar" : "Salvar") { save() }.bold().disabled(closing || loading || (task.isNote ? !noteHasText && task.id.isEmpty : task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) } }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { openReceipts() } label: { Image(systemName: "paperclip").frame(width: 38, height: 40) }.disabled((task.isNote ? !editable : task.id.isEmpty) || saving || loading).accessibilityLabel(task.isNote ? "Inserir arquivo na nota" : "Anexos e comprovantes")
                     Button { history = true } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 38, height: 40) }.disabled(task.id.isEmpty || saving || loading).accessibilityLabel("Histórico")
-                    Menu {
-                        if task.isNote {
-                            if !task.id.isEmpty {
-                                ShareLink(item: [task.title, task.fields.text("body")].joined(separator: "\n\n")) { Label("Compartilhar texto", systemImage: "square.and.arrow.up") }
-                                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: {
-                                    Label(task.status == "archived" ? "Desarquivar nota" : "Arquivar nota", systemImage: "archivebox")
-                                }.disabled(!editable)
-                                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(!editable)
-                            }
-                        } else {
-                        Button { Task { if editable { addCheck(); guard newCheck.isEmpty, await commit(closing:false) else { return } }; appearanceOptions = true } } label: { Label("Layout das subtarefas",systemImage:"slider.horizontal.3") }
-                        Button { exportChecklist(share: false) } label: { Label("Copiar lista de subtarefas", systemImage: "doc.on.doc") }
-                        Button { exportChecklist(share: true) } label: { Label("Compartilhar lista de subtarefas", systemImage: "square.and.arrow.up") }
-                        if editable, task.checks.count > 1 { Button { reordering = true } label: { Label("Reordenar subtarefas", systemImage: "arrow.up.arrow.down") } }
-                        Divider()
-                        Group {
-                            Button { detailsSheet = true } label: { Label("Mais opções da tarefa…", systemImage: "slider.horizontal.3") }.accessibilityIdentifier("task-more-options")
-                            Button { installmentGenerator = true } label: { Label("Gerar parcelas ou série", systemImage: "list.number") }.disabled(!editable || saving)
-                            if task.checks.contains(where: task.usesManualPayment) { Button { openPayment() } label: { Label("Pagar / antecipar parcelas", systemImage: "creditcard") }.disabled(saving || !store.canWrite) }
-                            if !task.id.isEmpty, task.fields["repeat"]?.object.text("frequency") == "monthly", task.isActive {
-                                Button { pauseMenu = true } label: { Label(task.paused ? "Retomar cobrança" : "Pausar cobrança", systemImage: "pause.circle") }.disabled(!store.canWrite || hasPendingChanges || saving)
-                            }
-                            if !task.id.isEmpty {
-                                Button { showComments.toggle() } label: { Label("Comentários", systemImage: "text.bubble") }
-                                Button { if task.checks.isEmpty { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: true) } } } else { duplicatePrompt = true } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
-                                ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar tarefa", systemImage: "square.and.arrow.up") }
-                                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(!editable || saving)
-                                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
-                            }
-                        }.disabled(!editable || loading || closing)
-                        }
-                    } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 40) }
-                        .accessibilityLabel(task.isNote ? "Mais opções da nota" : "Opções da lista de subtarefas").disabled(loading || saving)
                     Spacer()
                 }
             }
@@ -633,6 +601,44 @@ struct NativeTaskEditor: View {
                 }.padding(.horizontal, 10).frame(minHeight: 44)
                     .background(nativeBlue.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+        }
+    }
+    private var editorTitle: String { task.isNote ? (task.id.isEmpty ? "Nova nota" : "Nota") : (task.id.isEmpty ? "Adicionar tarefa" : store.category(task)) }
+    private var editorTitleMenu: some View {
+        Menu { editorOptions } label: { NativeTitleMenuLabel(title: editorTitle, size: 17) }
+            .accessibilityLabel(editorTitle).accessibilityHint(task.isNote ? "Abre as opções da nota." : "Abre as opções da tarefa.")
+            .accessibilityIdentifier("task-options").disabled(loading || saving)
+    }
+    @ViewBuilder private var editorOptions: some View {
+        if task.isNote {
+            if !task.id.isEmpty {
+                ShareLink(item: [task.title, task.fields.text("body")].joined(separator: "\n\n")) { Label("Compartilhar texto", systemImage: "square.and.arrow.up") }
+                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: {
+                    Label(task.status == "archived" ? "Desarquivar nota" : "Arquivar nota", systemImage: "archivebox")
+                }.disabled(!editable)
+                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(!editable)
+            }
+        } else {
+        Button { Task { if editable { addCheck(); guard newCheck.isEmpty, await commit(closing:false) else { return } }; appearanceOptions = true } } label: { Label("Layout das subtarefas",systemImage:"slider.horizontal.3") }
+        Button { exportChecklist(share: false) } label: { Label("Copiar lista de subtarefas", systemImage: "doc.on.doc") }
+        Button { exportChecklist(share: true) } label: { Label("Compartilhar lista de subtarefas", systemImage: "square.and.arrow.up") }
+        if editable, task.checks.count > 1 { Button { reordering = true } label: { Label("Reordenar subtarefas", systemImage: "arrow.up.arrow.down") } }
+        Divider()
+        Group {
+            Button { detailsSheet = true } label: { Label("Mais opções da tarefa…", systemImage: "slider.horizontal.3") }.accessibilityIdentifier("task-more-options")
+            Button { installmentGenerator = true } label: { Label("Gerar parcelas ou série", systemImage: "list.number") }.disabled(!editable || saving)
+            if task.checks.contains(where: task.usesManualPayment) { Button { openPayment() } label: { Label("Pagar / antecipar parcelas", systemImage: "creditcard") }.disabled(saving || !store.canWrite) }
+            if !task.id.isEmpty, task.fields["repeat"]?.object.text("frequency") == "monthly", task.isActive {
+                Button { pauseMenu = true } label: { Label(task.paused ? "Retomar cobrança" : "Pausar cobrança", systemImage: "pause.circle") }.disabled(!store.canWrite || hasPendingChanges || saving)
+            }
+            if !task.id.isEmpty {
+                Button { showComments.toggle() } label: { Label("Comentários", systemImage: "text.bubble") }
+                Button { if task.checks.isEmpty { Task { if await commit(closing: false) { await store.duplicate(task, withChecks: true) } } } else { duplicatePrompt = true } } label: { Label("Duplicar tarefa", systemImage: "plus.square.on.square") }.disabled(saving || !store.canWrite)
+                ShareLink(item: ([task.title, task.fields.text("body")] + task.checks.map { ($0.done ? "☑ " : "☐ ") + $0.title }).joined(separator: "\n")) { Label("Compartilhar tarefa", systemImage: "square.and.arrow.up") }
+                Button { task.fields["status"] = .string(task.status == "archived" ? "todo" : "archived"); save() } label: { Label(task.status == "archived" ? "Desarquivar tarefa" : "Arquivar tarefa", systemImage: "archivebox") }.disabled(!editable || saving)
+                Button(role: .destructive) { trashTask() } label: { Label("Mover para a lixeira", systemImage: "trash") }.disabled(saving)
+            }
+        }.disabled(!editable || loading || closing)
         }
     }
     private func checkRow(_ check: NativeCheck, presentation: NativeCheckPresentation, receipts: [NativeRecord], legacyValues: Bool) -> some View {

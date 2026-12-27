@@ -184,7 +184,7 @@ struct NativeSimExpenses: View {
     }
     private var navigation: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack { Image(systemName: "line.3.horizontal"); if layout.compactHeader { Spacer(); Text(store.platform.label("dashboard")).font(.system(size: 17, weight: .semibold)) }; Spacer(); Image(systemName: "ellipsis.circle"); Image(systemName: "plus") }.font(.system(size: 19)).foregroundStyle(nativeBlue)
+            HStack { Image(systemName: "line.3.horizontal"); if layout.compactHeader { Spacer(); Text(store.platform.label("dashboard")).font(.system(size: 17, weight: .semibold)) }; Spacer(); Image(systemName: "plus") }.font(.system(size: 19)).foregroundStyle(nativeBlue)
             if !layout.compactHeader { Text(store.platform.label("dashboard")).font(.system(size: 32, weight: .bold)) }
             if layout.showSearch { HStack { Image(systemName: "magnifyingglass"); Text("Buscar despesa ou lançamento"); Spacer() }.font(.system(size: 15)).foregroundStyle(.secondary).padding(9).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10)) }
         }.padding(.horizontal, 16).padding(.bottom, 4)
@@ -245,7 +245,6 @@ struct NativeSimExpenses: View {
                 if layout.cardShowActions {
                     Text(e.paid ? "100% paga" : "Pendente").lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
-                    if layout.cardColumns < 4 { Image(systemName: "ellipsis") }
                 }
             }.font(.system(size: 10)).foregroundStyle(.secondary)
         }.padding(layout.cardColumns == 4 ? 7 : 10).frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
@@ -257,7 +256,7 @@ struct NativeSimExpenses: View {
             HStack(alignment: .top, spacing: 9) {
                 if layout.cardShowIcon { Image(systemName: icon(e.type)).font(.system(size: 15)).foregroundStyle(e.accent).frame(width: 32, height: 32).background(e.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)) }
                 VStack(alignment: .leading, spacing: 3) { Text(e.name).font(.system(size: (compact ? 15 : 17) * t, weight: .semibold)).lineLimit(2); if layout.cardShowType { Text(NativeFinanceFormat.expenseType(e.type)).font(.system(size: 11 * t)).foregroundStyle(.secondary) } }
-                Spacer(minLength: 0); Image(systemName: "ellipsis").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
             Text(NativeFinanceFormat.money(e.value)).font(.system(size: (compact ? 23 : 30) * t, weight: .bold, design: layout.roundedValues ? .rounded : .default)).lineLimit(1).minimumScaleFactor(0.6)
             HStack(spacing: 5) { Circle().fill(e.paid ? Color.green : .orange).frame(width: 6, height: 6); Text(e.paid ? "Paga" : "Pendente").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary) }
@@ -302,11 +301,10 @@ struct NativeSimAgenda: View {
                 NativeSimStatusBar()
                 HStack(spacing: 14) {
                     Image(systemName: "line.3.horizontal")
-                    Text(store.platform.text("tasksHeading", fallback: "Tudo")).font(.system(size: 21, weight: .bold)).foregroundStyle(.primary)
+                    NativeTitleMenuLabel(title: store.platform.text("tasksHeading", fallback: "Tudo"), size: 21, weight: .bold)
                     Spacer()
                     Image(systemName: "magnifyingglass")
                     Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").foregroundStyle(filtered ? nativeBlue : Color.primary)
-                    Image(systemName: "ellipsis")
                 }.font(.system(size: 20)).padding(.horizontal, 16).padding(.bottom, 6)
                 HStack(spacing: 6) {
                     ForEach(["list", "calendar", "habits"], id: \.self) { key in

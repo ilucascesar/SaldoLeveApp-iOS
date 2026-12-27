@@ -160,28 +160,32 @@ struct NativeTaskList: View {
     }
     private var header: some View {
         HStack(spacing: 2) {
-            Button { quickFocused = false; searchFocused = false; withAnimation(.easeInOut(duration: 0.22)) { drawer = true } } label: { Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44) }.accessibilityLabel("Categorias e filtros")
-            Text(heading).font(.system(size: 20, weight: .bold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Menu { screenOptions } label: { Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .medium)).frame(width: 44, height: 44) } primaryAction: {
+                quickFocused = false; searchFocused = false; withAnimation(.easeInOut(duration: 0.22)) { drawer = true }
+            }.accessibilityLabel("Categorias e filtros").accessibilityHint("Toque e segure para mais opções.")
+            Menu { screenOptions } label: {
+                NativeTitleMenuLabel(title: heading, size: 20, weight: .bold).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.accessibilityLabel(heading).accessibilityHint("Abre as opções da Agenda.").accessibilityIdentifier("agenda-options")
             if let category = currentCategory { Image(systemName: category.fields.objects("members").isEmpty ? "lock" : "person.2").font(.system(size: 12)).foregroundStyle(.secondary) }
             HStack(spacing: 0) {
                 Button { withAnimation { searching.toggle() }; searchFocused = searching; if !searching { search = "" } } label: { Image(systemName: "magnifyingglass").font(.system(size: 17)).frame(width: 44, height: 44) }.accessibilityLabel("Buscar")
                 Button { filtersOpen = true } label: { Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.system(size: 18)).foregroundStyle(hasFilters ? nativeBlue : Color.primary).frame(width: 44, height: 44) }.accessibilityLabel("Filtros e ordenação").accessibilityValue(hasFilters ? "Filtros ativos" : "Sem filtros")
-                Menu {
-                    Button("Filtros e ordenação") { filtersOpen = true }
-                    Button { selecting.toggle(); selected.removeAll() } label: { Label(selecting ? "Cancelar seleção" : "Selecionar tarefas", systemImage: "checkmark.circle") }
-                    Button { Task { await store.recheckConnection() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
-                    Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }.disabled(!store.canWrite)
-                    Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
-                    if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") }.disabled(!store.canWrite) }
-                    Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
-                    Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
-                    Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
-                    if store.platform.enabled("search") { Button { store.openedFinance = .init(kind: "search") } label: { Label(store.platform.label("search"), systemImage: "magnifyingglass") } }
-                    if store.platform.enabled("birthdays") { Button { store.openedFinance = .init(kind: "birthdays") } label: { Label(store.platform.label("birthdays"), systemImage: "gift") } }
-                    Button { store.menuOpen = true } label: { Label("Menu do aplicativo", systemImage: "square.grid.2x2") }
-                } label: { Image(systemName: "ellipsis").font(.system(size: 18)).frame(width: 44, height: 44) }.accessibilityLabel("Mais opções")
             }.nativeGlass()
         }.foregroundStyle(.primary).padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5).background(nativeCanvas)
+    }
+    @ViewBuilder private var screenOptions: some View {
+        Button("Filtros e ordenação") { filtersOpen = true }
+        Button { selecting.toggle(); selected.removeAll() } label: { Label(selecting ? "Cancelar seleção" : "Selecionar tarefas", systemImage: "checkmark.circle") }
+        Button { Task { await store.recheckConnection() } } label: { Label("Atualizar", systemImage: "arrow.clockwise") }
+        Button { filterName = ""; savingFilter = true } label: { Label("Salvar filtro atual", systemImage: "bookmark") }.disabled(!store.canWrite)
+        Button { history = true } label: { Label("Histórico de pagamentos", systemImage: "clock.arrow.circlepath") }
+        if let currentCategory, currentCategory.fields.text("ownerId") == store.user?.id { Button { editingCategory = currentCategory; categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") }.disabled(!store.canWrite) }
+        Button { store.toggleValuesHidden() } label: { Label(store.valuesHidden ? "Mostrar valores" : "Ocultar valores", systemImage: store.valuesHidden ? "eye.slash" : "eye") }
+        Button { tools = true } label: { Label("Resumo, importar e exportar", systemImage: "square.and.arrow.up") }
+        Button { profile = true } label: { Label("Configurações", systemImage: "gearshape") }
+        if store.platform.enabled("search") { Button { store.openedFinance = .init(kind: "search") } label: { Label(store.platform.label("search"), systemImage: "magnifyingglass") } }
+        if store.platform.enabled("birthdays") { Button { store.openedFinance = .init(kind: "birthdays") } label: { Label(store.platform.label("birthdays"), systemImage: "gift") } }
+        Button { store.menuOpen = true } label: { Label("Menu do aplicativo", systemImage: "square.grid.2x2") }
     }
     private var viewTabs: some View {
         HStack(spacing: 3) {
@@ -317,7 +321,11 @@ struct NativeTaskList: View {
         Button(action: action) { HStack(spacing: 12) { Image(systemName: icon).font(.system(size: 18)).foregroundStyle(color).frame(width: 24); Text(title).font(.system(size: 15)).lineLimit(1); Spacer(minLength: 2); if count > 0 { Text("\(count)").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary) } }.foregroundStyle(active ? nativeBlue : Color.primary).padding(.horizontal, 12).frame(minHeight: 44).background(active ? nativeBlue.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain)
     }
     private func categoryLine(_ entry: NativeCategory) -> some View {
-        HStack(spacing: 0) { Button { category = entry.id; scope = entry.archived ? .archived : .all; page = .list; selected.removeAll(); closeDrawer() } label: { HStack(spacing: 12) { Circle().fill(Color(nativeHex: entry.fields.text("color"))).frame(width: 9, height: 9).frame(width: 24); Text(entry.name).font(.system(size: 15)).lineLimit(1); Spacer(minLength: 1); Text("\(store.taskIndex.categoryCounts[entry.id] ?? 0)").font(.system(size: 12)).foregroundStyle(.secondary) }.foregroundStyle(category == entry.id ? nativeBlue : Color.primary).padding(.leading, 12).padding(.trailing, 6).frame(minHeight: 44) }.buttonStyle(.plain); if entry.fields.text("ownerId") == store.user?.id { Button { editingCategory = entry; closeDrawer(); categoryEditor = true } label: { Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 36, height: 44) }.accessibilityLabel("Editar " + entry.name) } }.background(category == entry.id ? nativeBlue.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10))
+        HStack(spacing: 0) { Button { category = entry.id; scope = entry.archived ? .archived : .all; page = .list; selected.removeAll(); closeDrawer() } label: { HStack(spacing: 12) { Circle().fill(Color(nativeHex: entry.fields.text("color"))).frame(width: 9, height: 9).frame(width: 24); Text(entry.name).font(.system(size: 15)).lineLimit(1); Spacer(minLength: 1); Text("\(store.taskIndex.categoryCounts[entry.id] ?? 0)").font(.system(size: 12)).foregroundStyle(.secondary) }.foregroundStyle(category == entry.id ? nativeBlue : Color.primary).padding(.leading, 12).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain) }.background(category == entry.id ? nativeBlue.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contextMenu {
+                if entry.fields.text("ownerId") == store.user?.id { Button { editingCategory = entry; closeDrawer(); categoryEditor = true } label: { Label("Editar categoria", systemImage: "folder.badge.gearshape") } }
+            }
     }
     @ViewBuilder private func rowMenu(_ task: NativeTask) -> some View {
         Button { store.openedTask = task } label: { Label(task.isNote ? "Abrir nota" : "Abrir tarefa", systemImage: "square.and.pencil") }

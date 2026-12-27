@@ -42,6 +42,19 @@ extension View {
     }
 }
 
+/// Título que abre as opções da tela, por toque ou ao segurar.
+struct NativeTitleMenuLabel: View {
+    let title: String
+    let size: CGFloat
+    var weight: Font.Weight = .semibold
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).font(.system(size: size, weight: weight)).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+        }.foregroundStyle(Color.primary)
+    }
+}
+
 struct NativeChip: View {
     let title: String
     var icon = ""
@@ -259,6 +272,7 @@ struct NativeInlineCheckRow: View {
     var remove: () -> Void
     @State private var amount = false
     @State private var date = false
+    @FocusState private var editingTitle: Bool
     private var p: NativeCheckPresentation { presentation }
     private var done: Bool { fields.flag("done") }
     private var manualPayment: Bool { money && NativeCheck(fields).textAmount == nil && (fields["amountCents"]?.number != nil || fields.flag("variableAmount")) }
@@ -274,6 +288,9 @@ struct NativeInlineCheckRow: View {
             default: elegantRow
             }
         }.buttonStyle(.borderless)
+            .contentShape(Rectangle())
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contextMenu { options }
             .sheet(isPresented: $amount) { NativeMoneyOptions(fields: $fields) }
             .sheet(isPresented: $date) { NativeDateSheet(fields: $fields, key: "remindAt") }
     }
@@ -412,6 +429,13 @@ struct NativeInlineCheckRow: View {
             .font(.system(size: size * accessibleScale * p.textScale, weight: weight)).strikethrough(done, color: .secondary)
             .foregroundStyle(done ? Color.secondary : Color.primary).lineLimit(1...8)
             .frame(minHeight: minHeight).disabled(!editable)
+            .focused($editingTitle)
+            .overlay {
+                // Fora da edição, segurar o nome abre as opções em vez da seleção de texto.
+                if editable && !editingTitle {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { editingTitle = true }.accessibilityHidden(true)
+                }
+            }
     }
     @ViewBuilder private var numberLabel: some View {
         if let number = p.number { Text(String(format: "%02d", number)).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary) }
@@ -455,32 +479,29 @@ struct NativeInlineCheckRow: View {
     private var menu: some View {
         HStack(spacing: 0) {
             if repeatsNextCycle { Image(systemName:"repeat").font(.system(size:12)).foregroundStyle(nativeBlue).frame(width:20,height:40).accessibilityLabel("Repete no próximo ciclo") }
-            menuButton
         }
     }
-    private var menuButton: some View {
-        Menu {
-            if hasNote && !editable { Button(action:viewNote) { Label("Ver observação",systemImage:"text.bubble") } }
-            else if editable { Button(action:note) { Label(hasNote ? "Editar observação" : "Adicionar observação",systemImage:"text.bubble") } }
-            Button(action:appearance) { Label("Layout desta subtarefa",systemImage:"slider.horizontal.3") }
-            if let viewReceipts { Button(action: viewReceipts) { Label("Visualizar comprovante", systemImage: "doc.text.magnifyingglass") } }
-            if editable && !saving {
-            Button { date = true } label: { Label("Data e horário", systemImage: "calendar") }
-            Button { attach() } label: { Label(viewReceipts == nil ? "Anexar comprovante" : "Anexar outro comprovante", systemImage: "paperclip") }
-            if manualPayment {
-                if !done { Button("Pagar / antecipar") { payment() } }
-                Button(done ? "Valores original e pago" : "Alterar valor original") { if done { values() } else { amount = true } }
-            } else if done && fields["paidAmountCents"]?.number != nil {
-                Button("Valores original e pago") { values() }
-            }
-            if recurring { Toggle("Repetir no próximo ciclo", isOn: Binding(get: { fields["repeatMonthly"]?.bool ?? true }, set: { fields["repeatMonthly"] = .bool($0) })) }
-            if monthly && !done {
-                if NativeDate.parse(fields.text("pausedUntil")).map({ $0 > Date() }) == true { Button("Retomar cobrança") { pause(0, true) } }
-                else { Menu("Pausar cobrança") { ForEach([1, 2, 3, 6, 12], id: \.self) { months in Button("\(months) mês(es)") { pause(months, false) } } } }
-            }
-            if canTransfer { Button("Transferir para outra tarefa") { transfer() } }
-            Button("Remover subtarefa", role: .destructive) { remove() }
-            }
-        } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 22, height: p.compact || p.style == "ledger" ? 36 : 40) }.disabled(saving).accessibilityLabel("Mais opções da subtarefa")
+    @ViewBuilder private var options: some View {
+        if hasNote && !editable { Button(action:viewNote) { Label("Ver observação",systemImage:"text.bubble") } }
+        else if editable { Button(action:note) { Label(hasNote ? "Editar observação" : "Adicionar observação",systemImage:"text.bubble") } }
+        Button(action:appearance) { Label("Layout desta subtarefa",systemImage:"slider.horizontal.3") }
+        if let viewReceipts { Button(action: viewReceipts) { Label("Visualizar comprovante", systemImage: "doc.text.magnifyingglass") } }
+        if editable && !saving {
+        Button { date = true } label: { Label("Data e horário", systemImage: "calendar") }
+        Button { attach() } label: { Label(viewReceipts == nil ? "Anexar comprovante" : "Anexar outro comprovante", systemImage: "paperclip") }
+        if manualPayment {
+            if !done { Button("Pagar / antecipar") { payment() } }
+            Button(done ? "Valores original e pago" : "Alterar valor original") { if done { values() } else { amount = true } }
+        } else if done && fields["paidAmountCents"]?.number != nil {
+            Button("Valores original e pago") { values() }
+        }
+        if recurring { Toggle("Repetir no próximo ciclo", isOn: Binding(get: { fields["repeatMonthly"]?.bool ?? true }, set: { fields["repeatMonthly"] = .bool($0) })) }
+        if monthly && !done {
+            if NativeDate.parse(fields.text("pausedUntil")).map({ $0 > Date() }) == true { Button("Retomar cobrança") { pause(0, true) } }
+            else { Menu("Pausar cobrança") { ForEach([1, 2, 3, 6, 12], id: \.self) { months in Button("\(months) mês(es)") { pause(months, false) } } } }
+        }
+        if canTransfer { Button("Transferir para outra tarefa") { transfer() } }
+        Button("Remover subtarefa", role: .destructive) { remove() }
+        }
     }
 }
