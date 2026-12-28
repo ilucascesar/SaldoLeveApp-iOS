@@ -254,6 +254,7 @@ struct NativeInlineCheckRow: View {
     var saving = false
     var monthly = false
     var recurring = false
+    var everyMonth = false
     var canTransfer = false
     var presentation = NativeCheckPresentation()
     var payment: () -> Void = {}
