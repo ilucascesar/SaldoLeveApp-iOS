@@ -197,7 +197,7 @@ struct NativeRootView: View {
             // Quick action "Nova tarefa": waits for the server before opening.
             guard !store.refreshing else { return }
             pendingURL = nil
-            if store.canWrite, let category = store.editableCategories.first?.id { store.openedTask = NativeTask.draft(categoryID: category) }
+            if store.canWrite, let category = store.defaultCategory?.id { store.openedTask = NativeTask.draft(categoryID: category) }
             return
         }
         let id = items.first { $0.name == "id" }?.value

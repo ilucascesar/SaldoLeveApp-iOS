@@ -154,6 +154,14 @@ check(merged.revision == 13 && merged.checks[0].title == "Nome digitado durante 
 let table = try NativeTableImport.parse("Internet\t1.234,56\t15/01/2027\nRevisar contrato", categoryID: "1")
 check(table.count == 2 && table[0].pendingAmount == 123456 && table[1].moneyMode == "normal", "Table imports must use integer cents and preserve plain tasks")
 do { _ = try NativeTableImport.parse("Internet\tabc\t31/02/2027", categoryID: "1"); fatalError("Malformed table was accepted") } catch { }
+func namedList(_ id: String, _ name: String, _ owner: String = "1") -> NativeCategory { NativeCategory(["id": .string(id), "name": .string(name), "ownerId": .string(owner), "canEdit": .bool(true)]) }
+let financingFirst = [namedList("9", "Financiamento"), namedList("8", "Casa"), namedList("7", " geral ", "2"), namedList("6", "Geral")]
+check(NativeCategory.preferred(financingFirst, userID: "1")?.id == "6", "New tasks go to the user's own Geral category")
+check(NativeCategory.preferred(Array(financingFirst.prefix(3)), userID: "1")?.id == "7", "A shared Geral category is the next choice")
+check(NativeCategory.preferred(Array(financingFirst.prefix(2)))?.id == "8" && NativeCategory.preferred([financingFirst[0]])?.id == "9" && NativeCategory.preferred([]) == nil, "Without Geral, new tasks avoid the financing category when possible")
+var aloneLocal = submitted; var aloneCheck = aloneLocal.checks[0].fields; aloneCheck["repeatAlone"] = .bool(true); aloneLocal.fields["checklist"] = .array([.object(aloneCheck)])
+let aloneMerge = NativeTaskMerge(local: aloneLocal, base: submitted, remote: submitted)
+check(aloneMerge.conflicts.isEmpty && aloneMerge.task.checks[0].fields.flag("repeatAlone"), "Monthly repetition of one subtask survives the merge")
 print("Web parity: filters, archive, groups, quick capture, autosave rebase and table import tests passed.")
 
 var filterData = NativeSnapshot()

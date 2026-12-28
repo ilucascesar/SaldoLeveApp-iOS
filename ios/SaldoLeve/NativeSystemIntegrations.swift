@@ -77,7 +77,7 @@ struct NativeCreateTaskIntent: AppIntent {
         guard store.user != nil else { return .result(dialog: "Entre na sua conta no SaldoLeve para criar tarefas pela Siri.") }
         if !store.canWrite { await store.refresh() }
         guard store.canWrite else { return .result(dialog: "Sem conexão com o servidor. A tarefa não foi criada.") }
-        guard let category = store.editableCategories.first?.id else { return .result(dialog: "Nenhuma categoria permite criar tarefas na sua conta.") }
+        guard let category = store.defaultCategory?.id else { return .result(dialog: "Nenhuma categoria permite criar tarefas na sua conta.") }
         var task = NativeTask.draft(categoryID: category)
         task.fields["title"] = .string(parsed.title)
         if let due = parsed.due { task.fields["dueAt"] = .string(NativeDate.iso(due)) }
@@ -181,7 +181,7 @@ struct NativeAppShortcuts: AppShortcutsProvider {
         reload()
         guard allowed else { if manual { store.message = "Permita o acesso aos Lembretes nos Ajustes do iPhone." }; return 0 }
         guard store.canWrite else { if manual { store.message = "Sem conexão com o servidor. Nenhum lembrete foi importado." }; return 0 }
-        guard let category = store.editableCategories.first?.id else { return 0 }
+        guard let category = store.defaultCategory?.id else { return 0 }
         let calendar: EKCalendar
         do { calendar = try list() } catch { if manual { store.report(error) }; return 0 }
         running = true; defer { running = false }

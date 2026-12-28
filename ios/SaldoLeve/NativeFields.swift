@@ -304,11 +304,12 @@ struct NativeInlineCheckRow: View {
             if manualPayment && p.amounts { amountButton(size:11,weight:.medium).frame(maxWidth:72) }
             Button { date = true } label: {
                 VStack(spacing:1) {
-                    Text(dueDate.map { $0.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(Locale(identifier:"pt_BR"))) } ?? "Data")
+                    if let dueDate { Text(dueDate.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(Locale(identifier:"pt_BR")))) }
+                    else { Image(systemName:"calendar").font(.system(size:15)) }
                     if let dueDate, Calendar.current.component(.hour,from:dueDate) + Calendar.current.component(.minute,from:dueDate) > 0 {
                         Text(dueDate.formatted(.dateTime.hour().minute().locale(Locale(identifier:"pt_BR")))).font(.system(size:10))
                     }
-                }.font(.system(size:11)).foregroundStyle(.secondary).frame(width:46,height:40)
+                }.font(.system(size:11)).foregroundStyle(.secondary).frame(width:dueDate == nil ? 28 : 46,height:40)
             }.disabled(!editable || saving).accessibilityLabel("Data e horário da subtarefa")
             if let viewReceipts { Button(action:viewReceipts) { Image(systemName:"paperclip").font(.system(size:14)).foregroundStyle(nativeBlue).frame(width:28,height:40) }.accessibilityLabel("Possui anexo. Visualizar comprovante") }
             if hasNote { Button(action:viewNote) { Image(systemName:"text.bubble").font(.system(size:12)).foregroundStyle(.secondary).frame(width:26,height:40) }.accessibilityLabel("Ver observação") }
@@ -324,7 +325,7 @@ struct NativeInlineCheckRow: View {
                     title(size: p.compact ? 14 : 15, weight: .regular, minHeight: p.compact ? 34 : 40)
                     if manualPayment && p.amounts { amountButton(size: 14, weight: .semibold) }
                 }
-                if p.pills || p.metadata {
+                if dueDate != nil && (p.pills || p.metadata) {
                     HStack(spacing: 6) {
                         if p.pills { badge(p.label(money: money), color: p.tint) }
                         if p.metadata { dateChip }
@@ -332,6 +333,7 @@ struct NativeInlineCheckRow: View {
                 }
                 pausedNote
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if p.metadata { emptyDateButton }
             rowActions
         }.padding(.vertical, p.compact ? 1 : 5)
     }
@@ -343,12 +345,13 @@ struct NativeInlineCheckRow: View {
                     if let number = p.number { Text("Nº \(number)").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
                     title(size: 16, weight: .semibold, minHeight: 36)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                if p.pills { badge(p.label(money: manualPayment), color: p.tint).padding(.top, 8) }
+                if p.pills && dueDate != nil { badge(p.label(money: manualPayment), color: p.tint).padding(.top, 8) }
+                if p.metadata { emptyDateButton }
                 rowActions
             }
-            if p.metadata || (manualPayment && p.amounts) {
+            if (p.metadata && dueDate != nil) || (manualPayment && p.amounts) {
                 HStack(alignment: .bottom, spacing: 0) {
-                    if p.metadata {
+                    if p.metadata && dueDate != nil {
                         VStack(alignment: .leading, spacing: 1) { caption("Vencimento"); dateChip }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if manualPayment && p.amounts {
@@ -361,20 +364,21 @@ struct NativeInlineCheckRow: View {
     }
     private var timelineRow: some View {
         HStack(alignment: .top, spacing: 8) {
-            VStack(spacing: 0) {
+            if dueDate == nil { emptyDateButton.frame(width: 40, height: 46) }
+            else { VStack(spacing: 0) {
                 Text(dueDate.map { String(Calendar.current.component(.day, from: $0)) } ?? "–").font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(done ? Color.secondary : p.tint == .secondary ? Color.primary : p.tint)
-                Text(dueDate.map { $0.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "pt_BR"))).replacingOccurrences(of: ".", with: "").uppercased() } ?? "SEM").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-            }.frame(width: 40).padding(.top, 9)
+                Text(dueDate.map { $0.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "pt_BR"))).replacingOccurrences(of: ".", with: "").uppercased() } ?? "").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+            }.frame(width: 40).padding(.top, 9) }
             check(size: 20, height: 46, node: true)
             VStack(alignment: .leading, spacing: 3) {
-                title(size: 15, weight: .medium, minHeight: 30)
-                HStack(spacing: 6) {
-                    if p.pills { badge(p.label(money: money), color: p.tint) }
+                title(size: 15, weight: .medium, minHeight: dueDate == nil ? 34 : 30)
+                if dueDate != nil || (manualPayment && p.amounts) { HStack(spacing: 6) {
+                    if p.pills && dueDate != nil { badge(p.label(money: money), color: p.tint) }
                     if p.metadata, let dueDate, Calendar.current.component(.hour, from: dueDate) + Calendar.current.component(.minute, from: dueDate) > 0 {
                         Text(dueDate.formatted(.dateTime.hour().minute().locale(Locale(identifier: "pt_BR")))).font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     if manualPayment && p.amounts { amountButton(size: 13, weight: .semibold) }
-                }
+                } }
                 pausedNote
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
             rowActions
@@ -385,9 +389,10 @@ struct NativeInlineCheckRow: View {
             Text(p.number.map { String(format: "%02d", $0) } ?? "").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
             check(size: 17, height: 38)
             title(size: 14, weight: .regular, minHeight: 38).lineLimit(1...3)
-            Button { date = true } label: {
-                Text(dueDate.map { $0.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year(.twoDigits).locale(Locale(identifier: "pt_BR"))) } ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(done ? Color.secondary : p.tint == .secondary ? Color.secondary : p.tint).lineLimit(1)
-            }.frame(width: 66, alignment: .trailing).disabled(!editable || saving)
+            if dueDate == nil { emptyDateButton.frame(width: 66, alignment: .trailing) }
+            else { Button { date = true } label: {
+                Text(dueDate.map { $0.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year(.twoDigits).locale(Locale(identifier: "pt_BR"))) } ?? "").font(.system(size: 12, design: .monospaced)).foregroundStyle(done ? Color.secondary : p.tint == .secondary ? Color.secondary : p.tint).lineLimit(1)
+            }.frame(width: 66, alignment: .trailing).disabled(!editable || saving) }
             if money {
                 Group {
                     if manualPayment && p.amounts { amountButton(size: 12, weight: .semibold, monospaced: true) }
@@ -403,6 +408,7 @@ struct NativeInlineCheckRow: View {
             numberLabel
             title(size: 14, weight: .regular, minHeight: 36).lineLimit(1...3)
             if p.metadata, let dueDate { Text(dueDate.formatted(.dateTime.day().month(.twoDigits).locale(Locale(identifier: "pt_BR")))).font(.system(size: 11)).foregroundStyle(done ? Color.secondary : p.tint) }
+            else if p.metadata { emptyDateButton }
             if manualPayment && p.amounts { amountButton(size: 12, weight: .medium) }
             rowActions
         }
@@ -451,6 +457,15 @@ struct NativeInlineCheckRow: View {
         }.disabled(!editable).accessibilityLabel((done ? "Valor pago " : "Valor ") + amountText)
     }
     private var dateChip: some View { NativeDateChip(fields: $fields, key: "remindAt", compact: true, enabled: editable && !saving).frame(height: 24) }
+    /// Sem data: só o calendário, na mesma linha do nome.
+    @ViewBuilder private var emptyDateButton: some View {
+        if dueDate == nil {
+            Button { date = true } label: {
+                Image(systemName: "calendar").font(.system(size: 15)).foregroundStyle(.secondary)
+                    .frame(width: 30, height: 44).contentShape(Rectangle())
+            }.disabled(!editable || saving).accessibilityLabel("Adicionar data e horário")
+        }
+    }
     private func badge(_ text: String, color: Color) -> some View {
         Text(text).font(.system(size: 10, weight: .bold)).lineLimit(1)
             .foregroundStyle(color)
@@ -474,11 +489,12 @@ struct NativeInlineCheckRow: View {
             menu
         }
     }
-    private var repeatsNextCycle: Bool { recurring && (fields["repeatMonthly"]?.bool ?? true) }
+    private var repeatsAlone: Bool { fields.flag("repeatAlone") }
+    private var repeatsNextCycle: Bool { repeatsAlone || recurring && (fields["repeatMonthly"]?.bool ?? true) }
     /// Ícone discreto nas subtarefas que voltam no próximo ciclo.
     private var menu: some View {
         HStack(spacing: 0) {
-            if repeatsNextCycle { Image(systemName:"repeat").font(.system(size:12)).foregroundStyle(nativeBlue).frame(width:20,height:40).accessibilityLabel("Repete no próximo ciclo") }
+            if repeatsNextCycle { Image(systemName:"repeat").font(.system(size:12)).foregroundStyle(nativeBlue).frame(width:20,height:40).accessibilityLabel(repeatsAlone || everyMonth ? "Repete todo mês" : "Repete no próximo ciclo") }
         }
     }
     @ViewBuilder private var options: some View {
@@ -495,13 +511,14 @@ struct NativeInlineCheckRow: View {
         } else if done && fields["paidAmountCents"]?.number != nil {
             Button("Valores original e pago") { values() }
         }
-        if recurring { Toggle("Repetir no próximo ciclo", isOn: Binding(get: { fields["repeatMonthly"]?.bool ?? true }, set: { fields["repeatMonthly"] = .bool($0) })) }
+        if recurring && !repeatsAlone { Toggle(isOn: Binding(get: { fields["repeatMonthly"]?.bool ?? true }, set: { fields["repeatMonthly"] = .bool($0) })) { Label(everyMonth ? "Repetir todo mês" : "Repetir no próximo ciclo", systemImage: "repeat") } }
+        else { Toggle(isOn: Binding(get: { repeatsAlone }, set: { fields["repeatAlone"] = .bool($0) })) { Label("Repetir todo mês", systemImage: "repeat") } }
         if monthly && !done {
             if NativeDate.parse(fields.text("pausedUntil")).map({ $0 > Date() }) == true { Button("Retomar cobrança") { pause(0, true) } }
             else { Menu("Pausar cobrança") { ForEach([1, 2, 3, 6, 12], id: \.self) { months in Button("\(months) mês(es)") { pause(months, false) } } } }
         }
         if canTransfer { Button("Transferir para outra tarefa") { transfer() } }
-        Button("Remover subtarefa", role: .destructive) { remove() }
+        Button(role: .destructive) { remove() } label: { Label("Excluir subtarefa", systemImage: "trash") }
         }
     }
 }

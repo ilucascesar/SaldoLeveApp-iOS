@@ -455,6 +455,11 @@ struct NativeTaskEditor: View {
                 .accessibilityLabel(syncState == .synced ? "Sincronizado e online" : syncState == .error ? "Não sincronizado" : "Sincronização pendente")
                 .accessibilityValue(syncState.rawValue).accessibilityIdentifier("task-sync-indicator").allowsHitTesting(false)
         }
+        // A faixa da tela principal fica atrás desta folha; o Desfazer também precisa aparecer aqui.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let notice = store.undoNotice { NativeUndoBanner(store: store, notice: notice) }
+        }
+        .animation(.easeInOut(duration: 0.2), value: store.undoNotice?.id)
         .interactiveDismissDisabled(editable && (hasPendingChanges || task.id.isEmpty && !task.title.isEmpty) || saving || !newCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .task {
             if task.id.isEmpty {
@@ -647,7 +652,7 @@ struct NativeTaskEditor: View {
         let recorded = (check.amount != nil || task.usesManualPayment(check)) && baseline.checks.contains { $0.id == id && $0.done }
         return VStack(alignment: .leading, spacing: 3) {
             NativeInlineCheckRow(fields: checkBinding(id), money: legacyValues, editable: canAttach, saving: closing,
-                monthly: task.fields["repeat"]?.object.text("frequency") == "monthly" && !task.id.isEmpty, recurring:task.fields.record("repeat").text("frequency") != "none", canTransfer: !task.id.isEmpty,
+                monthly: task.fields["repeat"]?.object.text("frequency") == "monthly" && !task.id.isEmpty, recurring: !["", "none"].contains(task.fields.record("repeat").text("frequency")), everyMonth: task.fields.record("repeat").text("frequency") == "monthly" && task.fields.record("repeat").integer("interval") <= 1, canTransfer: !task.id.isEmpty,
                 presentation: presentation, payment: { openPayment(id) },
                 values: { Task { if await commit(closing: false) { valuesRecord = NativeRecord(fields: ["id": .string(id)]) } } },
                 pause: { months, resume in pause(months: months, resume: resume, checkID: id) }, transfer: { movingCheck = id },
@@ -686,6 +691,9 @@ struct NativeTaskEditor: View {
             }
         }
         .background(NativeChecklistMarker(id: id, scroll: checklistScroll))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canAttach && !saving { Button(role: .destructive) { removeCheck(id) } label: { Label("Excluir", systemImage: "trash") } }
+        }
     }
     private var reorderSheet: some View {
         NavigationStack {
@@ -728,9 +736,11 @@ struct NativeTaskEditor: View {
         let removed = task.checks[index].fields
         let itemID = task.id
         task.fields["checklist"] = .array(task.checks.filter { $0.id != id }.map { .object($0.fields) })
-        store.offerUndo("Subtarefa movida para a lixeira.") {
-            if await store.restoreCheck(itemID: itemID) { await reload(); return }
-            guard task.id == itemID, !task.checks.contains(where: { $0.id == id }) else { return }
+        store.offerUndo("Subtarefa excluída.", seconds: 5) {
+            while saving { try? await Task.sleep(nanoseconds: 100_000_000) }
+            // Só procura na lixeira quando o servidor já confirmou a exclusão.
+            if !baseline.checks.contains(where: { $0.id == id }), await store.restoreCheck(itemID: task.id, checkID: id) { await reload(); return }
+            guard itemID.isEmpty || task.id == itemID, !task.checks.contains(where: { $0.id == id }) else { return }
             var checks = task.checks.map { $0.fields }
             checks.insert(removed, at: min(index, checks.count))
             task.fields["checklist"] = .array(checks.map { .object($0) })

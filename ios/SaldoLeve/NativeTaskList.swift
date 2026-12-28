@@ -369,8 +369,8 @@ struct NativeTaskList: View {
     private func closeDrawer() { withAnimation(.easeInOut(duration: 0.22)) { drawer = false } }
     private func newTask() {
         guard store.canWrite else { return }
-        guard let id = currentCategory?.canEdit == true ? currentCategory?.id : store.editableCategories.first?.id else { return }
-        let name = (currentCategory?.canEdit == true ? currentCategory?.name : store.editableCategories.first?.name) ?? ""
+        guard let id = currentCategory?.canEdit == true ? currentCategory?.id : store.defaultCategory?.id else { return }
+        let name = (currentCategory?.canEdit == true ? currentCategory?.name : store.defaultCategory?.name) ?? ""
         var task = NativeTask.draft(categoryID: id, categoryName: name)
         if let date = contextDate { task.fields["dueAt"] = .string(NativeDate.iso(date)) }
         if !tag.isEmpty { task.fields["tags"] = .array([.string(tag)]) }
@@ -378,7 +378,7 @@ struct NativeTaskList: View {
     }
 
     private func addQuick() {
-        guard !adding, !quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let id = currentCategory?.canEdit == true ? currentCategory?.id : store.editableCategories.first?.id else { return }
+        guard !adding, !quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let id = currentCategory?.canEdit == true ? currentCategory?.id : store.defaultCategory?.id else { return }
         let draft = pendingQuick ?? NativeQuickCapture.parse(quick, categoryID: id, categories: store.editableCategories, defaultDate: contextDate)
         guard !draft.title.isEmpty else { return }
         guard store.canWrite else { return }
@@ -508,7 +508,7 @@ struct NativeCalendarGrid: View {
         }.padding(12).nativeSurface().accessibilityIdentifier("calendar-grid")
     }
     private func newTask(_ day: Date) {
-        guard let id = store.editableCategories.first(where: { $0.id == categoryID })?.id ?? store.editableCategories.first?.id else { return }
+        guard let id = store.editableCategories.first(where: { $0.id == categoryID })?.id ?? store.defaultCategory?.id else { return }
         guard store.canWrite else { return }
         var task = NativeTask.draft(categoryID: id); task.fields["dueAt"] = .string(NativeDate.iso(calendar.startOfDay(for: day))); store.openedTask = task
     }

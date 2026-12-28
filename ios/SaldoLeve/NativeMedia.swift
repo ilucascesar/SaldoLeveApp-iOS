@@ -74,7 +74,7 @@ struct NativeCollectionTools: View {
                     }
                 }
             }.navigationTitle("Ferramentas da lista").navigationBarTitleDisplayMode(.inline).toolbar { Button("Fechar") { dismiss() } }
-                .onAppear { target = store.editableCategories.first(where: { $0.id == categoryID })?.id ?? store.editableCategories.first?.id ?? "" }
+                .onAppear { target = store.editableCategories.first(where: { $0.id == categoryID })?.id ?? store.defaultCategory?.id ?? "" }
                 .sheet(item: $shared) { NativeShareSheet(items: [$0.url]) }
                 .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                     do {

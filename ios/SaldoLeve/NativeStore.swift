@@ -325,6 +325,7 @@ final class NativeStore: ObservableObject {
         offline = false; needsSync = false; clearConnectionProblem(); syncedAt = Date()
     }
     var editableCategories: [NativeCategory] { snapshot.lists.filter { $0.canEdit } }
+    var defaultCategory: NativeCategory? { NativeCategory.preferred(editableCategories, userID: user?.id ?? "") }
     func canEdit(_ task: NativeTask) -> Bool { canWrite && !taskLocked(task.id) && taskIndex.categories[task.categoryID]?.canEdit == true }
     func category(_ task: NativeTask) -> String { taskIndex.categories[task.categoryID]?.name ?? "Categoria" }
     func start() async {
@@ -609,10 +610,10 @@ final class NativeStore: ObservableObject {
     }
     // A exclusão (tarefa ou subtarefa) é imediata, sem confirmação; este aviso
     // dá uma janela para desfazer, com duração ajustável nas preferências.
-    func offerUndo(_ message: String, undo: @escaping () async -> Void) {
+    func offerUndo(_ message: String, seconds fixed: Int? = nil, undo: @escaping () async -> Void) {
         undoDismiss?.cancel()
         let configured = snapshot.preferences.integer("undoSeconds")
-        let seconds = configured > 0 ? max(3, min(30, configured)) : 10
+        let seconds = fixed ?? (configured > 0 ? max(3, min(30, configured)) : 10)
         undoNotice = NativeUndoNotice(message: message, seconds: seconds, undo: undo)
         undoDismiss = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
@@ -637,11 +638,11 @@ final class NativeStore: ObservableObject {
     // enquanto a janela de desfazer estava aberta); procura lá primeiro. Se não
     // achar, o chamador reinsere a subtarefa só localmente.
     @discardableResult
-    func restoreCheck(itemID: String) async -> Bool {
+    func restoreCheck(itemID: String, checkID: String) async -> Bool {
         guard !itemID.isEmpty else { return false }
         do {
             let data = try await api.get(JSONObject.self, action: "org_trash", query: ["offset": "0"])
-            guard let entry = data.objects("entries").first(where: { $0.text("type") == "check" && $0.text("itemId") == itemID }) else { return false }
+            guard let entry = data.objects("entries").first(where: { $0.text("type") == "check" && $0.text("itemId") == itemID && $0.text("checkId") == checkID }) else { return false }
             _ = try await mutate("org_restore_check", ["id": .string(entry.text("id")), "itemId": .string(entry.text("itemId")), "revision": entry["revision"] ?? .number(0)])
             return true
         } catch { report(error); return false }

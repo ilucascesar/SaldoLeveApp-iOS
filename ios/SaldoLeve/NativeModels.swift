@@ -316,6 +316,13 @@ struct NativeCategory: Codable, Identifiable, Equatable {
     var canEdit: Bool { fields.flag("canEdit") && !fields.flag("archived") }
     var archived: Bool { fields.flag("archived") }
     var pendingInvite: Bool { fields.flag("pendingInvite") }
+    private var plainName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    /// Categoria das tarefas novas: "Geral"; sem ela, a primeira que não seja de financiamento.
+    static func preferred(_ lists: [NativeCategory], userID: String = "") -> NativeCategory? {
+        let general = lists.filter { $0.plainName == "geral" }
+        return general.first { $0.fields.text("ownerId") == userID } ?? general.first
+            ?? lists.first { !["financiamento", "financiamentos"].contains($0.plainName) } ?? lists.first
+    }
 }
 struct NativeSnapshot: Codable, Equatable {
     var configured: Bool = false
